@@ -207,20 +207,6 @@ class InboxViewModel @Inject constructor(
         attachments: List<LocalAttachment>? = null,
     ) {
         val existing = source ?: id?.let { key -> _ui.value.ideas.firstOrNull { it.id == key } }
-        // 批v200 (R9 F1): the editor was opened on an idea that has ALREADY been
-        // dispatched and removed (CONFIRMED deletes the row). Recreating it here
-        // would mint a fresh UUID — the ledger's double-create gate only matches
-        // UNKNOWN refs, so re-dispatching the resurrected copy would create a
-        // SECOND server task. Refuse instead of resurrecting.
-        if (existing == null && id != null) {
-            val dispatched = dispatchStore.refs.first().any { it.ideaId == id }
-            if (dispatched) {
-                _ui.value = _ui.value.copy(
-                    dispatchError = "该想法已派发成功并从收件箱移除，不再重复保存",
-                )
-                return
-            }
-        }
         if (title.isBlank() && description.isBlank() && attachments.isNullOrEmpty() &&
             existing?.attachments.isNullOrEmpty() != false
         ) {
@@ -244,6 +230,24 @@ class InboxViewModel @Inject constructor(
             )
         viewModelScope.launch {
             try {
+                // 批v200 (R9 F1): the editor was opened on an idea that has
+                // ALREADY been dispatched and removed (CONFIRMED deletes the
+                // row). Recreating it here would mint a fresh UUID — the
+                // ledger's double-create gate only matches UNKNOWN refs, so
+                // re-dispatching the resurrected copy would create a SECOND
+                // server task. Refuse instead of resurrecting. (The ledger read
+                // is async, so the guard lives inside the coroutine.)
+                if (existing == null && id != null) {
+                    val dispatched = runCatching {
+                        dispatchStore.refs.first().any { it.ideaId == id }
+                    }.getOrDefault(false)
+                    if (dispatched) {
+                        _ui.value = _ui.value.copy(
+                            dispatchError = "该想法已派发成功并从收件箱移除，不再重复保存",
+                        )
+                        return@launch
+                    }
+                }
                 ideaStore.upsert(entry)
                 // Only after the row is durable — a failed save must not delete
                 // bytes a still-persisted entry points at.

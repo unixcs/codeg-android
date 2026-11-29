@@ -81,6 +81,8 @@ class KeystoreSecretStore @Inject constructor(
     }
 
     private companion object {
+        /** 批v200 (R7 🟡): put/get now log failures — named tag for the filter. */
+        const val TAG = "KeystoreSecretStore"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "codeg_secret_key"
         const val PREFS_NAME = "codeg_secrets"

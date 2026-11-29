@@ -502,7 +502,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         // Marked only for a REAL open: re-triggering the conversation already
         // on screen must not bump its "recent" timestamp again.
         if (ownerId != null) appViewModel.markSessionRead("$ownerId:$conversationId")
-        val route = if (ownerId != null) "conversation/$conversationId?serverId=$ownerId"
+        // 批v200 (R11 #10): server_id is an arbitrary string (config-sync import) —
+        // an unencoded `&`/`?` would truncate/deroute the argument.
+        val route = if (ownerId != null) "conversation/$conversationId?serverId=${android.net.Uri.encode(ownerId)}"
         else "conversation/$conversationId"
         if (replaceTop && isConversationDetailRoute(top?.destination?.route) && top != null) {
             // popUpTo by destination id: every detail entry shares the destination, so
@@ -878,6 +880,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 "activity" -> toTab(HomeTab.ACTIVITY)
                 "inbox" -> toTab(HomeTab.INBOX)
                 "tasks" -> toTab(HomeTab.TASKS)
+                // 批v200 (R11 #7): DEVICES is a first-class persisted tab route —
+                // old notifications/external entries carrying it must not no-op.
+                "devices" -> if (appSettings.devicesTabEnabled) toTab(HomeTab.DEVICES) else pushSurface(ROUTE_FOLDERS)
                 "search" -> pushSurface(ROUTE_SEARCH)
                 "settings" -> toTab(HomeTab.SETTINGS)
                 else -> {}
@@ -886,18 +891,24 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 // 批v160 W8: notification links carry the OWNING device — switch to
                 // it first (same single-flight dance as every cross-device open),
                 // otherwise server-local ids resolve against the wrong device.
-                // 批v200 (R8 🟠1): a link from a DELETED device must not fall back
-                // to the selected device — ids collide server-locally, so that
-                // opens (and marks read) the WRONG session on another device. No
-                // surviving owner → abandon the jump and land on Chats. The
-                // servers.isNotEmpty() guard keeps the genuine cold-start race
-                // (profile store not yet emitted) on the legacy path instead of
-                // bouncing a valid link.
-                val target = route.serverId?.takeIf { s -> servers.any { it.id == s } }
-                if (route.serverId != null && target == null && servers.isNotEmpty()) {
+                // 批v200 (R8 🟠1 + R11 #5): validate against ALL saved devices
+                // (hidden ones too) — the visible `servers` param is empty when
+                // every device is hidden (a persistent state), and a link to a
+                // hidden-but-existing device is still legitimately openable. A
+                // link from a DELETED device abandons the jump (lands on Chats)
+                // instead of opening the WRONG same-id session on the selected
+                // device; the empty-store cold-start race keeps the legacy path.
+                val all = appViewModel.allServers.value.orEmpty()
+                val target = route.serverId?.takeIf { s -> all.any { it.id == s } }
+                if (route.serverId != null && target == null && all.isNotEmpty()) {
                     jumpToTab(HomeTab.CHATS)
                 } else if (target != null && target != selectedProfile?.id) {
-                    handoffTo(target) { openConversationAndMark(target, route.id) }
+                    // 批v200 (R11 #2): a deep link consumed while a handoff is
+                    // in flight must not vanish — the rejected tap falls back
+                    // to the Chats tab so SOMETHING happens.
+                    if (!handoffTo(target) { openConversationAndMark(target, route.id) }) {
+                        jumpToTab(HomeTab.CHATS)
+                    }
                 } else {
                     openConversationAndMark(target, route.id)
                 }

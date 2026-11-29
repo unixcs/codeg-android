@@ -1,5 +1,6 @@
 package app.codeg.android.feature.floatingball
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -259,6 +260,12 @@ fun FloatingBallHost(
         // during the 120ms exit it would otherwise keep a full-screen hit
         // target over the ball and swallow the next tap.
         if (showPanel) {
+            // 批v200 (R11 #1): the panel is plain composition — Back used to
+            // fall through to the shell handler (switching tabs under the open
+            // panel) or, on the stack root, finish the Activity with the panel
+            // up. Composition order here is later than the shell's handler, so
+            // this registration wins while the panel shows.
+            BackHandler(enabled = showPanel) { showPanel = false }
             Box(
                 Modifier
                     .fillMaxSize()

@@ -14,9 +14,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -71,6 +71,7 @@ class GlobalEventWatcher @Inject constructor(
 
     /** The channels any in-app consumer (or C7's notifier) reacts to. */
     companion object {
+        private const val TAG = "GlobalEventWatcher"
         const val CHANNEL_TASK = "task://changed"
         const val CHANNEL_AUTOMATION = "automation://changed"
         const val CHANNEL_CONVERSATION = "conversation://changed"
@@ -83,18 +84,30 @@ class GlobalEventWatcher @Inject constructor(
         /** No token yet (device half-configured): retry slower, the profile
          *  list itself won't change when the token lands. */
         private const val NO_TOKEN_RETRY_MS = 30_000L
+
+        /** 批v200 (R12 🟠1): upstream (DataStore) resubscribe delay after a
+         *  read failure — one IOException must not become permanent deafness. */
+        private const val RETRY_UPSTREAM_MS = 5_000L
     }
 
     private suspend fun loop() {
         // Profile set drives the fan: add/remove/hide a device and every
         // runtime restarts (collectLatest cancels the previous generation).
         // distinctUntilChanged keeps cosmetic profile edits (rename, token
-        // re-save) from tearing down every device's live socket. A DataStore
-        // read failure degrades to "no devices this round" — the bare collect
-        // would otherwise reach the uncaught path and kill the process.
+        // re-save) from tearing down every device's live socket.
+        // 批v200 (R12 🟠1): the old `catch { emit(emptyList()) }` terminated the
+        // upstream on the FIRST DataStore read failure — one IOException turned
+        // into "no devices FOREVER" (the collector then parked on
+        // awaitCancellation with every live socket cancelled and no
+        // resubscribe path). retryWhen keeps the process-alive tolerance and
+        // resumes the upstream instead.
         repository.visibleProfiles
             .distinctUntilChanged()
-            .catch { emit(emptyList()) }
+            .retryWhen { cause, _ ->
+                android.util.Log.w(TAG, "visibleProfiles flow failed, retrying: ${cause.message}")
+                kotlinx.coroutines.delay(RETRY_UPSTREAM_MS)
+                true
+            }
             .collectLatest { profiles ->
                 coroutineScope {
                     profiles.forEach { profile -> launch { watchProfile(profile) } }

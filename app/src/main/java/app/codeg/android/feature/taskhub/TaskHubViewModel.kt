@@ -98,6 +98,9 @@ class TaskHubViewModel @Inject constructor(
     val segmentBus: app.codeg.android.core.data.TaskSegmentBus,
     /** 批v173 C1: process-wide push layer — task://changed ticks the poll. */
     private val globalEvents: GlobalEventWatcher,
+    /** 批v200 (R12 #6): settings writes must outlive this VM — a viewModelScope
+     *  edit cancelled by leaving the screen mid-write silently reverts the toggle. */
+    @dagger.hilt.android.qualifiers.ApplicationScope private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel(),
     app.codeg.android.feature.dispatch.DispatchFormHost {
 
@@ -1489,7 +1492,8 @@ class TaskHubViewModel @Inject constructor(
     }
 
     override fun setTaskAutoStartDefault(value: Boolean) {
-        viewModelScope.launch { appSettingsStore.setTaskAutoStartDefault(value) }
+        // 批v200 (R12 #6): appScope — the toggle must survive leaving the board.
+        appScope.launch { appSettingsStore.setTaskAutoStartDefault(value) }
     }
 
     /**
@@ -1498,7 +1502,8 @@ class TaskHubViewModel @Inject constructor(
      * toggle both write it from TaskHub through this same persisted setter.
      */
     fun setTaskBoardLayout(layout: String) {
-        viewModelScope.launch { appSettingsStore.setTaskBoardLayout(layout) }
+        // 批v200 (R12 #6): appScope — same survive-VM-clear rule.
+        appScope.launch { appSettingsStore.setTaskBoardLayout(layout) }
     }
 
     override suspend fun probeAgentOptions(
