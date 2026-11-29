@@ -38,8 +38,8 @@ android {
         applicationId = "app.codeg.android.fengx"
         minSdk = 31
         targetSdk = 36
-        versionCode = 98
-        versionName = "1.0.1-fengx.53-rc.36"
+        versionCode = 99
+        versionName = "1.0.1-fengx.53-rc.37"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

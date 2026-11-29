@@ -82,6 +82,12 @@ data class BoardConversationEntry(
     val live: Boolean,
     /** App-local archive flag — hides the row unless the archived filter is on. */
     val archived: Boolean,
+    /** R13: optimistic-write sequence — nonzero ONLY on a row the board VM
+     *  just wrote optimistically (status tap). A poll round that landed
+     *  mid-flight rebuilds rows with the default 0, which is how the VM's
+     *  failure rollback tells "still my write" from "fresh server data won".
+     *  Never persisted, never rendered. */
+    val optSeq: Long = 0,
 )
 
 /** Grace window for the "has this session ever been prompted" heuristic: the

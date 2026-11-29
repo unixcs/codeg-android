@@ -1818,7 +1818,11 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                     onToggleVisible = appViewModel::setServerVisible,
                     onToggleIncludeInAll = appViewModel::setServerIncludeInAll,
                     onAdd = { nav.navigate(ROUTE_EDITOR) },
-                    onEdit = { id -> nav.navigate("$ROUTE_EDITOR?serverId=$id") },
+                    // R14: server ids from an imported config are arbitrary
+                    // strings at the door — a bare % here crashed navigate()
+                    // (query-param decode) on every edit tap; encode like the
+                    // three sibling call sites already do.
+                    onEdit = { id -> nav.navigate("$ROUTE_EDITOR?serverId=${android.net.Uri.encode(id)}") },
                     onBack = { nav.popBackStack() },
                 )
             }

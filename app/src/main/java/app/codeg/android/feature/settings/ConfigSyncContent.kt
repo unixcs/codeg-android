@@ -301,8 +301,12 @@ private fun ImportDialog(
 private fun copyToClipboard(context: Context, text: String): Boolean {
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
     val clip = ClipData.newPlainText("codeg-config-sync", text)
-    // API 33+: keep the ciphertext out of clipboard previews / cloud clipboards.
-    if (android.os.Build.VERSION.SDK_INT >= 33) {
+    // R14: keep the ciphertext out of clipboard previews / cloud clipboards.
+    // The extra is consumed by Android 13+; setting it on 12/12L (minSdk 31)
+    // is a no-op for the OS but lets OEM clipboard UIs that pre-read the flag
+    // honor it — previously two Android versions leaked the ciphertext head
+    // into the system preview bubble.
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
         clip.description.extras = android.os.PersistableBundle().apply {
             putBoolean("android.content.extra.IS_SENSITIVE", true)
         }
