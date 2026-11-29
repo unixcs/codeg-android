@@ -1,6 +1,7 @@
 package app.codeg.android.core.datastore
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -64,7 +65,7 @@ class SessionProjectStore @Inject constructor(
 
     suspend fun create(project: SessionProject) {
         dataStore.edit { prefs ->
-            val list = decodeProjects(prefs[PROJECTS]).toMutableList()
+            val list = decodeProjectsForWrite(prefs).toMutableList()
             list += project
             prefs[PROJECTS] = encodeProjects(list)
         }
@@ -72,7 +73,7 @@ class SessionProjectStore @Inject constructor(
 
     suspend fun rename(id: String, name: String) {
         dataStore.edit { prefs ->
-            val list = decodeProjects(prefs[PROJECTS]).map {
+            val list = decodeProjectsForWrite(prefs).map {
                 if (it.id == id) it.copy(name = name) else it
             }
             prefs[PROJECTS] = encodeProjects(list)
@@ -82,14 +83,14 @@ class SessionProjectStore @Inject constructor(
     /** Removes a project and every membership entry pointing at it. */
     suspend fun removeProject(id: String) {
         dataStore.edit { prefs ->
-            prefs[PROJECTS] = encodeProjects(decodeProjects(prefs[PROJECTS]).filterNot { it.id == id })
-            prefs[MEMBERS] = encodeMembers(decodeMembers(prefs[MEMBERS]).filterKeys { it != id })
+            prefs[PROJECTS] = encodeProjects(decodeProjectsForWrite(prefs).filterNot { it.id == id })
+            prefs[MEMBERS] = encodeMembers(decodeMembersForWrite(prefs).filterKeys { it != id })
         }
     }
 
     suspend fun setMembership(projectId: String, ref: SessionRef, member: Boolean) {
         dataStore.edit { prefs ->
-            val map = decodeMembers(prefs[MEMBERS]).toMutableMap()
+            val map = decodeMembersForWrite(prefs).toMutableMap()
             val refs = (map[projectId] ?: emptyList()).filterNot { it.key == ref.key }
             // 批v175 审查: an un-member write on an unknown/now-empty project used
             // to upsert a permanent `projectId → []` entry — removeRefKey prunes
@@ -130,7 +131,7 @@ class SessionProjectStore @Inject constructor(
 
     private suspend fun removeRefKey(drop: (String) -> Boolean) {
         dataStore.edit { prefs ->
-            val map = decodeMembers(prefs[MEMBERS])
+            val map = decodeMembersForWrite(prefs)
                 .mapValues { (_, refs) -> refs.filterNot { drop(it.key) } }
                 .filterValues { it.isNotEmpty() }
             prefs[MEMBERS] = encodeMembers(map)
@@ -161,8 +162,39 @@ class SessionProjectStore @Inject constructor(
             }.getOrNull()
         } ?: emptyMap()
 
+    /** 批v200 (R4 F2 twin, same class as ServerStore/DraftStore): write-path
+     *  decoders quarantine a present-but-undecodable blob verbatim (first
+     *  corruption wins) instead of letting the edit overwrite it — one corrupt
+     *  write used to wipe every project grouping. Reads stay lenient. */
+    private fun decodeProjectsForWrite(prefs: MutablePreferences): List<SessionProject> {
+        val raw = prefs[PROJECTS] ?: return emptyList()
+        return runCatching { json.decodeFromString(ListSerializer(SessionProject.serializer()), raw) }.getOrElse {
+            if (prefs[PROJECTS_QUARANTINE] == null) {
+                android.util.Log.w(TAG, "session_projects undecodable (${it.message}); quarantined")
+                prefs[PROJECTS_QUARANTINE] = raw
+            }
+            emptyList()
+        }
+    }
+
+    private fun decodeMembersForWrite(prefs: MutablePreferences): Map<String, List<SessionRef>> {
+        val raw = prefs[MEMBERS] ?: return emptyMap()
+        return runCatching {
+            json.decodeFromString(MapSerializer(String.serializer(), ListSerializer(SessionRef.serializer())), raw)
+        }.getOrElse {
+            if (prefs[MEMBERS_QUARANTINE] == null) {
+                android.util.Log.w(TAG, "session_project_members undecodable (${it.message}); quarantined")
+                prefs[MEMBERS_QUARANTINE] = raw
+            }
+            emptyMap()
+        }
+    }
+
     private companion object {
+        val TAG = "SessionProjectStore"
         val PROJECTS = stringPreferencesKey("session_projects")
         val MEMBERS = stringPreferencesKey("session_project_members")
+        val PROJECTS_QUARANTINE = stringPreferencesKey("session_projects_quarantine")
+        val MEMBERS_QUARANTINE = stringPreferencesKey("session_project_members_quarantine")
     }
 }

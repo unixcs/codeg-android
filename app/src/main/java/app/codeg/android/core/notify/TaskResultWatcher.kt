@@ -68,6 +68,7 @@ class TaskResultWatcher @Inject constructor(
     private val repository: ServerRepository,
     private val dataStore: DataStore<Preferences>,
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
     private val supervisor = SupervisorJob()
     private val scope = kotlinx.coroutines.CoroutineScope(supervisor + Dispatchers.Default)
 

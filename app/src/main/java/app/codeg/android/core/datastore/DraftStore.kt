@@ -1,6 +1,7 @@
 package app.codeg.android.core.datastore
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -56,7 +57,7 @@ class DraftStore @Inject constructor(
     suspend fun setTextAll(keys: List<String>, text: String) {
         if (keys.isEmpty()) return
         dataStore.edit { prefs ->
-            val map = decode(prefs[KEY]).toMutableMap()
+            val map = decodeForWrite(prefs).toMutableMap()
             for (key in keys.distinct()) {
                 if (text.isEmpty()) {
                     map.remove(key)
@@ -74,7 +75,7 @@ class DraftStore @Inject constructor(
     /** Dispatch-form draft: title + body in one entry (the composer only uses [text]). */
     suspend fun setDraft(key: String, title: String, text: String) {
         dataStore.edit { prefs ->
-            val map = decode(prefs[KEY]).toMutableMap()
+            val map = decodeForWrite(prefs).toMutableMap()
             if (title.isEmpty() && text.isEmpty()) {
                 map.remove(key)
             } else {
@@ -93,8 +94,27 @@ class DraftStore @Inject constructor(
     private fun decode(raw: String?): Map<String, DraftEntry> =
         raw?.let { runCatching { json.decodeFromString(SERIALIZER, it) }.getOrNull() } ?: emptyMap()
 
+    /** 批v200 (R4 F2 twin, same class as ServerStore): decode for WRITE paths — a
+     *  present-but-undecodable blob (partial write, storage damage) used to decode
+     *  as an empty map and then be silently overwritten by the edit, wiping EVERY
+     *  saved draft in one corrupt write. Quarantine the raw string verbatim
+     *  (first corruption wins) and continue with an empty map; reads stay lenient
+     *  so a transient read never touches storage. */
+    private fun decodeForWrite(prefs: MutablePreferences): Map<String, DraftEntry> {
+        val raw = prefs[KEY] ?: return emptyMap()
+        return runCatching { json.decodeFromString(SERIALIZER, raw) }.getOrElse {
+            if (prefs[QUARANTINE] == null) {
+                android.util.Log.w(TAG, "conversation_drafts undecodable (${it.message}); quarantined")
+                prefs[QUARANTINE] = raw
+            }
+            emptyMap()
+        }
+    }
+
     companion object {
+        private val TAG = "DraftStore"
         private val KEY = stringPreferencesKey("conversation_drafts")
+        private val QUARANTINE = stringPreferencesKey("conversation_drafts_quarantine")
         private val SERIALIZER = MapSerializer(String.serializer(), DraftEntry.serializer())
 
         /** Key for an existing conversation. */
