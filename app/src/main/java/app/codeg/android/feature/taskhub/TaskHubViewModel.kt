@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
+import app.codeg.android.di.ApplicationScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -100,7 +101,7 @@ class TaskHubViewModel @Inject constructor(
     private val globalEvents: GlobalEventWatcher,
     /** 批v200 (R12 #6): settings writes must outlive this VM — a viewModelScope
      *  edit cancelled by leaving the screen mid-write silently reverts the toggle. */
-    @dagger.hilt.android.qualifiers.ApplicationScope private val appScope: kotlinx.coroutines.CoroutineScope,
+    @ApplicationScope private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel(),
     app.codeg.android.feature.dispatch.DispatchFormHost {
 
