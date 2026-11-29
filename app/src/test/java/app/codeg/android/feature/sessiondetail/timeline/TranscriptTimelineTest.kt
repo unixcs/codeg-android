@@ -109,8 +109,11 @@ class TranscriptTimelineTest {
             assistant("a2", listOf(ContentBlock.Text("resumed"))),
         )
         val nodes = TranscriptTimeline.build(turns, emptyList(), null, buddy)
-        // Anchoring on the hidden artifact turn would silently tail-fork.
-        assertEquals("u1", nodes.mapNotNull { it.content as? NodeContent.Footer }.single().questionId)
+        // Anchoring on the hidden artifact turn would silently tail-fork. Two
+        // assistant runs → two footers; the resumed reply is the LAST one.
+        val footers = nodes.mapNotNull { it.content as? NodeContent.Footer }
+        assertEquals(2, footers.size)
+        assertEquals("u1", footers.last().questionId)
     }
 
     @Test
