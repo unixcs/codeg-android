@@ -1091,8 +1091,8 @@ fun NotifyContent(viewModel: GeneralViewModel = hiltViewModel()) {
                 enabled = appSettings.notifyTaskResultsEnabled,
             )
             // 批v179: 回合完成提醒 — its own switch now (was riding the task
-            // results gate). Default OFF: a per-turn ping is the noisiest class;
-            // the 三档 ladder is 等确认(HIGH) / 任务完成(悬浮开关) / 回合完成(默认静默).
+            // results gate). 批v199 default ON (was OFF): the OFF default
+            // silently ate every per-turn alert for upgraders — see fac1b11.
             ToggleRow(
                 title = stringResource(R.string.settings_notify_turn),
                 subtitle = stringResource(R.string.settings_notify_turn_subtitle),
@@ -1107,11 +1107,15 @@ fun NotifyContent(viewModel: GeneralViewModel = hiltViewModel()) {
             )
             // 批v176: the keep-alive listener feeds EVERY alert class now, not
             // just the interactive one — gate on any alert toggle being on.
+            // 批v199: notifyTurnEnabled belongs here too — 批v179-D added the
+            // toggle but forgot it in this list, so a user wanting ONLY the
+            // per-turn ping couldn't turn the listener on.
             // The switch must stay reachable while it's ON (else it locks itself
             // in the ON state once all alert toggles are off): only the OFF
             // direction is gated.
             val keepAliveRelevant =
-                notifyOn || appSettings.notifyTaskResultsEnabled || appSettings.notifyDeviceEventsEnabled
+                notifyOn || appSettings.notifyTaskResultsEnabled ||
+                    appSettings.notifyTurnEnabled || appSettings.notifyDeviceEventsEnabled
             ToggleRow(
                 title = stringResource(R.string.notify_keepalive_title),
                 subtitle = stringResource(

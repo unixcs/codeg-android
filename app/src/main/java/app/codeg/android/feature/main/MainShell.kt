@@ -913,14 +913,23 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // The conversation the DETAIL on top is showing (null on tabs / composer / elsewhere).
     // The quick-switch rings and the list cycler need "where am I now" — the list
     // registrations can't answer it once the detail replaced the list (v136).
-    fun currentConversationRef(): app.codeg.android.core.datastore.SessionRef? {
+    // 批v200 (R1 🟡10): [fallbackToSelection] — the SUPPRESSION mirror passes
+    // false. Borrowing the selected device would mirror (selectedDevice, id)
+    // for a bare deep link / death-restore and could suppress device A's alert
+    // for the same local conversation id while the user actually looks at B's
+    // (宁漏勿误 for the mirror only). The navigation dedup callers keep the
+    // fallback — its quick-switch contract predates the mirror.
+    fun currentConversationRef(fallbackToSelection: Boolean = true): app.codeg.android.core.datastore.SessionRef? {
         val top = nav.currentBackStackEntry ?: return null
         if (!isConversationDetailRoute(top.destination.route)) return null
         val id = top.arguments?.getInt("id") ?: return null
+        val arg = top.arguments?.getString("serverId")
+        if (arg != null) return app.codeg.android.core.datastore.SessionRef(arg, id)
+        if (!fallbackToSelection) return null
         // A detail restored from a deep link / process death may have no serverId arg;
         // fall back to the live selection the same way openConversationAndMark does, or
         // a quick switch could hand out the conversation already on screen.
-        val device = top.arguments?.getString("serverId") ?: selectedProfile?.id ?: return null
+        val device = selectedProfile?.id ?: return null
         return app.codeg.android.core.datastore.SessionRef(device, id)
     }
 
@@ -932,7 +941,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // suppressed the same way.
     LaunchedEffect(nav) {
         nav.currentBackStackEntryFlow.collect {
-            app.codeg.android.core.notify.ForegroundConversation.set(currentConversationRef())
+            app.codeg.android.core.notify.ForegroundConversation.set(
+                currentConversationRef(fallbackToSelection = false),
+            )
             app.codeg.android.core.notify.ForegroundBoard.set(
                 it.destination.route == HomeTab.TASKS.route,
             )

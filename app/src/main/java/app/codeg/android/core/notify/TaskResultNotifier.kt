@@ -112,6 +112,15 @@ class TaskResultNotifier @Inject constructor(
 
     private val lock = Any()
 
+    /** 批v200: per-event salt for the task/turn notification ids — every post
+     *  lands on a fresh shade row that MIUI will banner (see the companion
+     *  formulas; the 批v179 test-notification fix, applied to the real chains). */
+    private val eventSeq = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** 批v200: the per-process health probe fires at most once ([probeNotificationHealth]). */
+    @Volatile
+    private var healthProbed = false
+
     /** Hot settings copy for event-time reads (defaults until DataStore lands). */
     @Volatile
     private var settings: AppSettings = AppSettings()
@@ -129,11 +138,23 @@ class TaskResultNotifier @Inject constructor(
                 if (!current.notifyTaskResultsEnabled && previous.notifyTaskResultsEnabled) {
                     synchronized(lock) {
                         val nm = notificationManager()
-                        postedResults.values.forEach(nm::cancel)
-                        postedResults.clear()
-                        // 批v176: the group summary is the last row left standing
-                        // once every child is cancelled — take it down too.
-                        nm.cancel(GROUP_SUMMARY_ID)
+                        // 批v200: split the ledger — turn rows answer THEIR OWN
+                        // switch; killing task results must not take the
+                        // still-wanted turn rows down with it (both share the
+                        // group, so the summary stands while turn rows remain).
+                        postedResults.keys.filter { !it.startsWith("turn|") }
+                            .forEach { key -> postedResults.remove(key)?.let(nm::cancel) }
+                        if (postedResults.isEmpty()) nm.cancel(GROUP_SUMMARY_ID)
+                    }
+                }
+                if (!current.notifyTurnEnabled && previous.notifyTurnEnabled) {
+                    synchronized(lock) {
+                        val nm = notificationManager()
+                        // 批v200: the turn switch never had a cleanup branch —
+                        // its last row used to rot in the shade after toggle-off.
+                        postedResults.keys.filter { it.startsWith("turn|") }
+                            .forEach { key -> postedResults.remove(key)?.let(nm::cancel) }
+                        if (postedResults.isEmpty()) nm.cancel(GROUP_SUMMARY_ID)
                     }
                 }
                 if (!current.notifyDeviceEventsEnabled && previous.notifyDeviceEventsEnabled) {
@@ -198,7 +219,8 @@ class TaskResultNotifier @Inject constructor(
         // user leaves the app, and background alerts are the point.
         if (appForeground.fg.value && ForegroundBoard.onBoard.value) return
         val ctx = LocaleManager.wrapReadOnly(context)
-        val id = taskNotificationId(transition.serverId, transition.taskId)
+        probeNotificationHealth(resultChannel())
+        val id = taskNotificationId(transition.serverId, transition.taskId, eventSeq.incrementAndGet())
         val text = ctx.getString(
             if (transition.to == "done") R.string.notify_task_done else R.string.notify_task_failed,
         )
@@ -212,10 +234,13 @@ class TaskResultNotifier @Inject constructor(
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setGroup(GROUP_TASK_RESULTS)
             .setAutoCancel(true)
-            // Re-posts for the same task (a re-run landing in the same id) must
-            // stay silent after the first alert, like the interactive builder.
+            // 批v200: the per-event id already alerts; this flag is inert
+            // belt-and-suspenders for any residual same-id post.
             .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            // 批v200: CATEGORY_REMINDER, matching the diagnostic path — R1 found
+            // some ROMs arbitrate banners per category and STATUS lost to the
+            // test notification's REMINDER (「测试响、真活不响」).
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .build()
         // POST_NOTIFICATIONS revoked → SecurityException lands here, logged, not fatal.
         runCatching { notificationManager().notify(id, notification) }
@@ -225,9 +250,8 @@ class TaskResultNotifier @Inject constructor(
     }
 
     private fun onTurnComplete(event: TurnCompleteEvent) = synchronized(lock) {
-        // 批v179: its own gate (was lumped in with task results). 回合完成 is the
-        // noisiest alert class — the 三档 split puts it OFF by default, on its
-        // own switch, instead of piggybacking 任务完成.
+        // 批v179: its own gate (was lumped in with task results). 批v199 default
+        // ON (was OFF — the silent upgrader regression, fac1b11).
         if (!settings.notifyTurnEnabled) return
         // Viewing the conversation right now → the alert would be noise. Same
         // foreground gate as the board check above (批v161.3 R1).
@@ -235,7 +259,12 @@ class TaskResultNotifier @Inject constructor(
             ForegroundConversation.ref.value == SessionRef(event.serverId, event.conversationId)
         ) return
         val ctx = LocaleManager.wrapReadOnly(context)
-        val id = turnNotificationId(event.serverId, event.conversationId)
+        probeNotificationHealth(resultChannel())
+        // 批v200: fresh id per turn — the stable per-conversation id made every
+        // turn after the first a silent UPDATE (setOnlyAlertOnce), and MIUI
+        // never banners a re-post, so the switch fired once per conversation
+        // per process lifetime. That defeats the feature's whole point.
+        val id = turnNotificationId(event.serverId, event.conversationId, eventSeq.incrementAndGet())
         val title = event.conversationTitle?.takeIf { it.isNotBlank() }
             ?: ctx.getString(R.string.notify_turn_title)
         val notification = NotificationCompat.Builder(ctx, resultChannel())
@@ -248,8 +277,11 @@ class TaskResultNotifier @Inject constructor(
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setGroup(GROUP_TASK_RESULTS)
             .setAutoCancel(true)
+            // 批v200: the per-event id already alerts; inert belt-and-suspenders.
             .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            // 批v200: CATEGORY_REMINDER to match the diagnostic path (R1: some
+            // ROMs arbitrate banners per category; STATUS lost to REMINDER).
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .build()
         runCatching { notificationManager().notify(id, notification) }
             .onFailure { Log.w(TAG, "notify turn complete failed: ${it.message}") }
@@ -294,6 +326,7 @@ class TaskResultNotifier @Inject constructor(
             // gate as the task/turn checks (批v161.3 R1).
             if (appForeground.fg.value && ForegroundBoard.onBoard.value) return
             val ctx = LocaleManager.wrapReadOnly(context)
+            probeNotificationHealth(resultChannel())
             val id = automationNotificationId(serverId, settled.runId)
             val title = automationName?.takeIf { it.isNotBlank() }
                 ?: ctx.getString(R.string.notify_automation_fallback, settled.automationId)
@@ -311,7 +344,8 @@ class TaskResultNotifier @Inject constructor(
                 .setGroup(GROUP_TASK_RESULTS)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
-                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                // 批v200: CATEGORY_REMINDER to match the diagnostic path (R1).
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .build()
             runCatching { notificationManager().notify(id, notification) }
                 .onFailure { Log.w(TAG, "notify automation settled failed: ${it.message}") }
@@ -325,6 +359,7 @@ class TaskResultNotifier @Inject constructor(
     private fun onDeviceDown(event: DeviceDownEvent): Unit = synchronized(lock) {
         if (!settings.notifyDeviceEventsEnabled) return
         val ctx = LocaleManager.wrapReadOnly(context)
+        probeNotificationHealth(InteractiveNotifier.CHANNEL_DEVICE_EVENTS)
         val id = deviceNotificationId(event.serverId)
         val notification = NotificationCompat.Builder(ctx, InteractiveNotifier.CHANNEL_DEVICE_EVENTS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -358,6 +393,29 @@ class TaskResultNotifier @Inject constructor(
 
     private fun notificationManager(): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    /** 批v200: per-process one-shot health probe (R1 🔴2/🟠7 minimal trace). A
+     *  revoked POST_NOTIFICATIONS grant or a user-deleted/demoted channel turns
+     *  notify() into a silent no-op on some ROMs — the runCatching posts below
+     *  never see a failure and a 「收不到通知」 report becomes undiagnosable.
+     *  Logs once; the Settings page's channel-guide row is the actionable fix. */
+    private fun probeNotificationHealth(channelId: String) {
+        if (healthProbed) return
+        healthProbed = true
+        try {
+            val nm = notificationManager()
+            if (!nm.areNotificationsEnabled()) {
+                Log.w(TAG, "notification health: POST_NOTIFICATIONS revoked — every alert class stays silent until re-granted")
+                return
+            }
+            val channel = nm.getNotificationChannel(channelId)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                Log.w(TAG, "notification health: channel $channelId deleted/demoted by the user — posts on it are silent")
+            }
+        } catch (_: Exception) {
+            // A probe must never break a post.
+        }
+    }
 
     /** 批v176: refresh the result group's summary (caller holds [lock] and just
      *  posted a grouped child; [ctx] is the localized wrapper). One summary per
@@ -482,14 +540,22 @@ class TaskResultNotifier @Inject constructor(
          *  tight so the shade never has to ellipsize a runaway task title. */
         private const val TITLE_MAX = 64
 
-        /** Stable per-task notification id (device id joins the hash — task ids
-         *  are server-local). 37 ≠ 31 (interactive) / 41 (turn) / 43 (device). */
-        fun taskNotificationId(serverId: String, taskId: Int): Int =
-            37 * serverId.hashCode() + taskId.hashCode()
+        /** 批v200: per-event task notification id. The 批v176 stable id +
+         *  setOnlyAlertOnce made a re-run's second arrival a silent UPDATE,
+         *  and MIUI never banners a re-post (批v179's own test-id lesson,
+         *  left unapplied to the real chain). A per-event salt (61, prime vs
+         *  the 31/37/41/43/47/53/59 id family) hands every arrival a fresh
+         *  row that banners. Residual hash-collision risk unchanged (accepted).
+         *  Device id joins the hash — task ids are server-local. */
+        fun taskNotificationId(serverId: String, taskId: Int, seq: Int): Int =
+            37 * serverId.hashCode() + taskId.hashCode() + seq * 61
 
-        /** Stable per-conversation turn id. */
-        fun turnNotificationId(serverId: String, conversationId: Int): Int =
-            41 * serverId.hashCode() + conversationId
+        /** 批v200: per-event turn id — the stable per-conversation id made
+         *  every turn after the first silent (same UPDATE/no-banner problem),
+         *  reducing the 回合完成 switch to one alert per conversation per
+         *  process. A fresh id per turn is the alert the switch promises. */
+        fun turnNotificationId(serverId: String, conversationId: Int, seq: Int): Int =
+            41 * serverId.hashCode() + conversationId + seq * 61
 
         /** One outstanding outage alert per device. */
         fun deviceNotificationId(serverId: String): Int =

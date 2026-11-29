@@ -20,7 +20,14 @@ import javax.inject.Singleton
  */
 @Singleton
 class AppForeground @Inject constructor() {
-    private val _fg = MutableStateFlow(true)
+    // 批v200 (R1 🟡9): start FALSE. The initial TRUE meant a process started in
+    // the background (keep-alive service, boot restore, push wake) — where no
+    // activity ever calls onStart until the user opens the app — counted as
+    // "on screen", so every notifier's on-screen suppression gate swallowed its
+    // alerts for the whole background life. False degrades the other direction:
+    // a foreground cold start's first moments may alert a bit eagerly, which is
+    // the benign failure mode (a notification for a window that is opening).
+    private val _fg = MutableStateFlow(false)
     val fg: StateFlow<Boolean> = _fg.asStateFlow()
 
     init {

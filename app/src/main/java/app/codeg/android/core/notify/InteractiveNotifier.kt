@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import app.codeg.android.MainActivity
 import app.codeg.android.R
@@ -97,9 +98,12 @@ class InteractiveNotifier @Inject constructor(
             ) { requests, settings, fgConv, fgApp ->
                 // One bad render (e.g. a SecurityException from a just-revoked
                 // permission) must not kill the process-lifetime collector.
+                // 批v200 (R1 🔴3): a silent catch made the P0 class completely
+                // mute AND undiagnosable — at least leave a trace.
                 try {
                     render(requests, settings.notifyInteractiveEnabled, fgConv, fgApp)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w(TAG, "interactive render failed: ${e.message}")
                 }
             }.collect()
         }
@@ -209,7 +213,10 @@ class InteractiveNotifier @Inject constructor(
                 }
                 return@forEach
             }
+            // 批v200 (R1 🔴3): log failures (revoked permission, deleted channel)
+            // instead of swallowing them — notify() can silently no-op.
             runCatching { nm.notify(id, buildNotification(items)) }
+                .onFailure { Log.w(TAG, "interactive notify failed: ${it.message}") }
             posted[groupKey] = id
         }
     }
@@ -272,6 +279,8 @@ class InteractiveNotifier @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "InteractiveNotifier"
+
         const val CHANNEL_INTERACTIVE = "interactive_requests"
         const val CHANNEL_TASK_RESULTS = "task_results"
 

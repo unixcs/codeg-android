@@ -625,7 +625,7 @@ class AppSettingsStore @Inject constructor(
         dataStore.edit { it[NOTIFY_TASK_HEADS_UP] = enabled }
     }
 
-    /** 批v179: persist the 回合完成提醒 toggle (its own gate, default OFF). */
+    /** 批v179: persist the 回合完成提醒 toggle (its own gate; default ON since 批v199/fac1b11). */
     suspend fun setNotifyTurnEnabled(enabled: Boolean) {
         dataStore.edit { it[NOTIFY_TURN_ENABLED] = enabled }
     }
