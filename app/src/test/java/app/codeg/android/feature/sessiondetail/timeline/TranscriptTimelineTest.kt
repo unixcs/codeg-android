@@ -75,6 +75,57 @@ class TranscriptTimelineTest {
     }
 
     @Test
+    fun `codebuddy compaction artifacts become one divider, never user nodes or TOC entries`() {
+        val buddy = AgentType.CODE_BUDDY
+        val summary = "<conversation_history_summary>\nSummary:\n\n1. **Primary Request and Intent:** …\n</conversation_history_summary>"
+        val continuePrompt = "Please continue with the conversation based on the summarized context above. " +
+            "Maintain the same level of detail and helpfulness as before the summarization."
+        val turns = listOf(
+            user("u1", "hi"),
+            assistant("a1", listOf(ContentBlock.Text("the answer"))),
+            user("cmp-1", summary),
+            user("cmp-2", continuePrompt),
+            assistant("a2", listOf(ContentBlock.Text("resumed"))),
+            user("u2", "给原作者提交一个 PR。"),
+        )
+        val nodes = TranscriptTimeline.build(turns, emptyList(), null, buddy)
+        // The two artifacts collapse onto ONE compaction divider; the real user
+        // messages stay User nodes (a divider is not a User node, so the TOC —
+        // built from User nodes — can never list the artifacts).
+        val dividers = nodes.filter { it.content is NodeContent.Compaction }
+        assertEquals(1, dividers.size)
+        assertEquals("cmp-1", dividers.single().id)
+        assertTrue(nodes.none { (it.content as? NodeContent.User)?.turn?.id in setOf("cmp-1", "cmp-2") })
+    }
+
+    @Test
+    fun `codebuddy compaction artifacts never steal the fork anchor`() {
+        val buddy = AgentType.CODE_BUDDY
+        val summary = "<cb_summary>\nSummary of the conversation so far.\n</cb_summary>"
+        val turns = listOf(
+            user("u1", "hi"),
+            assistant("a1", listOf(ContentBlock.Text("the answer"))),
+            user("cmp-1", summary),
+            assistant("a2", listOf(ContentBlock.Text("resumed"))),
+        )
+        val nodes = TranscriptTimeline.build(turns, emptyList(), null, buddy)
+        // Anchoring on the hidden artifact turn would silently tail-fork.
+        assertEquals("u1", nodes.mapNotNull { it.content as? NodeContent.Footer }.single().questionId)
+    }
+
+    @Test
+    fun `compaction artifacts of other agents stay plain user turns`() {
+        // The content test is gated on CODE_BUDDY — another agent pasting the
+        // same blob must keep rendering (and TOC-listing) as a user message.
+        val nodes = TranscriptTimeline.build(
+            listOf(user("cmp-1", "<cb_summary>…</cb_summary>")),
+            emptyList(), null, agent,
+        )
+        assertEquals(1, nodes.count { it.content is NodeContent.User })
+        assertEquals(0, nodes.count { it.content is NodeContent.Compaction })
+    }
+
+    @Test
     fun `consecutive tools collapse into one group node`() {
         val blocks = listOf(
             ContentBlock.ToolUse("t1", "Read", """{"file_path":"a"}"""),

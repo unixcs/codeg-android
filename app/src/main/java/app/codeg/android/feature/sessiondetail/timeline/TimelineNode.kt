@@ -11,6 +11,7 @@ import app.codeg.android.core.model.PlanEntry
 import app.codeg.android.core.model.TurnRole
 import app.codeg.android.core.model.TurnUsage
 import app.codeg.android.feature.sessiondetail.LiveSegment
+import app.codeg.android.feature.sessiondetail.rendering.CodeBuddyCompact
 import app.codeg.android.feature.sessiondetail.rendering.ContextCompaction
 import app.codeg.android.feature.sessiondetail.LiveToolCallState
 import app.codeg.android.feature.sessiondetail.LiveTurnState
@@ -190,8 +191,21 @@ object TranscriptTimeline {
             val turn = source[i]
             when (turn.role) {
                 TurnRole.USER -> {
-                    lastUserId = turn.id
-                    nodes.add(TimelineNode(turn.id, NodeContent.User(turn), agent, startsGroup = true))
+                    // CodeBuddy's compaction lands in history as a plain user turn — its
+                    // ACP replay strips every marker the CLI itself uses (see
+                    // [CodeBuddyCompact]) — so it would render as a user bubble and a
+                    // bogus TOC entry. Show it as the same compaction divider the live
+                    // path uses, collapsing consecutive artifacts (summary → continue
+                    // prompt) onto one divider. lastUserId stays put so reply-fork
+                    // anchoring never targets a hidden turn.
+                    if (agent == AgentType.CODE_BUDDY && CodeBuddyCompact.isInternalArtifact(turn)) {
+                        if (nodes.lastOrNull()?.content !is NodeContent.Compaction) {
+                            nodes.add(TimelineNode(turn.id, NodeContent.Compaction(null, null, false), agent))
+                        }
+                    } else {
+                        lastUserId = turn.id
+                        nodes.add(TimelineNode(turn.id, NodeContent.User(turn), agent, startsGroup = true))
+                    }
                     i++
                 }
                 TurnRole.SYSTEM -> {
