@@ -14,6 +14,9 @@
       intent while the screen is locked (interactive_requests channel). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- 批v199: restore the keep-alive foreground service after a reboot
+      (START_STICKY can't help — the whole process is gone). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".CodegApplication"
@@ -60,6 +63,17 @@
             android:name=".core.notify.KeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 批v199: reboot kills the keep-alive FGS and its process; this brings
+          it back so notifications survive a phone restart. BOOT_COMPLETED is a
+          protected broadcast (system-only sender), so exportable is unspoofable. -->
+        <receiver
+            android:name=".core.notify.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

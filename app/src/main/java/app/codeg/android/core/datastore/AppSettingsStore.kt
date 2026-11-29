@@ -75,9 +75,12 @@ data class AppSettings(
      *  the DEFAULT `task_results` channel (shade only). Default ON. */
     val notifyTaskHeadsUp: Boolean = true,
     /** 批v179: 回合完成提醒 — its own gate (was lumped in with task results).
-     *  Default OFF: a per-turn ping is the noisiest alert class, and the 三档
-     *  split is 等确认(HIGH) / 任务完成(悬浮开关) / 回合完成(默认静默). */
-    val notifyTurnEnabled: Boolean = false,
+     *  批v199 default ON (was OFF): the shipped OFF default silently ate every
+     *  per-turn alert for upgraders who never touched the new switch — reported
+     *  as "最新几个版本收不到任务完成通知". Pre-v179 behaviour (alert on) is the
+     *  expectation; the heads-up switch already carries the noise. Users who
+     *  explicitly turned it off keep their stored value. */
+    val notifyTurnEnabled: Boolean = true,
     /** 系统级通知体系: device-offline alerts on the silent device_events channel.
      *  Default ON. */
     val notifyDeviceEventsEnabled: Boolean = true,
@@ -317,7 +320,7 @@ class AppSettingsStore @Inject constructor(
             notifyInteractiveEnabled = prefs[NOTIFY_INTERACTIVE_ENABLED] ?: true,
             notifyTaskResultsEnabled = prefs[NOTIFY_TASK_RESULTS_ENABLED] ?: true,
             notifyTaskHeadsUp = prefs[NOTIFY_TASK_HEADS_UP] ?: true,
-            notifyTurnEnabled = prefs[NOTIFY_TURN_ENABLED] ?: false,
+            notifyTurnEnabled = prefs[NOTIFY_TURN_ENABLED] ?: true,
             notifyDeviceEventsEnabled = prefs[NOTIFY_DEVICE_EVENTS_ENABLED] ?: true,
             keepAliveEnabled = prefs[KEEP_ALIVE_ENABLED] ?: true,
             shareAssistantMessages = prefs[SHARE_ASSISTANT_MESSAGES] ?: true,
