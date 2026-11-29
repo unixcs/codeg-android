@@ -1,6 +1,7 @@
 package app.codeg.android.core.datastore
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -38,7 +39,7 @@ class ServerStore @Inject constructor(
     /** Insert or replace a profile (matched by id). First profile auto-selects. */
     suspend fun upsert(profile: ServerProfile) {
         dataStore.edit { prefs ->
-            val list = decode(prefs[PROFILES]).toMutableList()
+            val list = decodeForWrite(prefs).toMutableList()
             val idx = list.indexOfFirst { it.id == profile.id }
             if (idx >= 0) list[idx] = profile else list.add(profile)
             prefs[PROFILES] = json.encodeToString(list)
@@ -52,7 +53,7 @@ class ServerStore @Inject constructor(
      *  visibility toggle racing the device bar's "Skip in All" sheet. */
     suspend fun update(id: String, transform: (ServerProfile) -> ServerProfile) {
         dataStore.edit { prefs ->
-            val list = decode(prefs[PROFILES])
+            val list = decodeForWrite(prefs)
             val idx = list.indexOfFirst { it.id == id }
             if (idx < 0) return@edit
             val updated = list.toMutableList()
@@ -69,7 +70,7 @@ class ServerStore @Inject constructor(
      *  because the previous one was deleted — the day-to-day surfaces don't list it). */
     suspend fun delete(id: String) {
         dataStore.edit { prefs ->
-            val list = decode(prefs[PROFILES]).filterNot { it.id == id }
+            val list = decodeForWrite(prefs).filterNot { it.id == id }
             prefs[PROFILES] = json.encodeToString(list)
             if (prefs[SELECTED] == id) {
                 val next = list.firstOrNull { it.visible }?.id
@@ -88,8 +89,28 @@ class ServerStore @Inject constructor(
         raw?.let { runCatching { json.decodeFromString<List<ServerProfile>>(it) }.getOrNull() }
             ?: emptyList()
 
+    /** 批v200 (R4 F2): decode for WRITE paths. A present-but-undecodable blob
+     *  (partial write, storage damage) used to decode as an empty list and then
+     *  be silently overwritten by the edit — one corrupt write wiped every
+     *  saved device. Quarantine the raw string verbatim under a backup key
+     *  (kept on the FIRST corruption; never overwritten by a later one) and
+     *  continue with an empty list so the write still lands. Reads stay
+     *  lenient WITHOUT quarantining: a transient read must not touch storage. */
+    private fun decodeForWrite(prefs: MutablePreferences): List<ServerProfile> {
+        val raw = prefs[PROFILES] ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ServerProfile>>(raw) }.getOrElse {
+            if (prefs[PROFILES_QUARANTINE] == null) {
+                android.util.Log.w(TAG, "server_profiles undecodable (${it.message}); quarantined")
+                prefs[PROFILES_QUARANTINE] = raw
+            }
+            emptyList()
+        }
+    }
+
     private companion object {
+        val TAG = "ServerStore"
         val PROFILES = stringPreferencesKey("server_profiles")
         val SELECTED = stringPreferencesKey("selected_server_id")
+        val PROFILES_QUARANTINE = stringPreferencesKey("server_profiles_quarantine")
     }
 }

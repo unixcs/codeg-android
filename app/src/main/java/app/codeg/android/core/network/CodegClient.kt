@@ -231,9 +231,10 @@ class CodegClient(
 
     // region Endpoints
 
-    /** Validate connectivity + auth for a server profile. */
+    /** Validate connectivity + auth for a server profile. 批v200 (R3 F6):
+     *  探活走专用 10s 上限——引擎默认 30s 对"测试连接"太拖。 */
     suspend fun health(): HealthResponse =
-        sendDecoded("health", encode(EmptyBody), HealthResponse.serializer())
+        sendDecoded("health", encode(EmptyBody), HealthResponse.serializer(), timeoutMs = HEALTH_HTTP_TIMEOUT_MS)
 
     /** All projects/folders known to the server. */
     suspend fun listFolders(): List<FolderDetail> =
@@ -1770,9 +1771,25 @@ class CodegClient(
         val response = postForSend(path, bodyJson, timeoutMs)
         val code = response.status.value
         if (code !in 200..299) {
-            throwResponseError(response, readBodyText(response))
+            // 批v200 (R3 F3): an error body that ITSELF fails to read must not
+            // mask the status we do have — fall back to the status description
+            // and still throw the typed Server error.
+            val text = runCatching { readBodyText(response) }.getOrElse { response.status.description }
+            throwResponseError(response, text)
         }
-        return readBodyText(response)
+        // 批v200 (R3 F3): the body read sits OUTSIDE postForSend's try — a socket
+        // that died mid-body used to escape as a raw IOException, which every
+        // caller's ApiError matching (isStaleConnection / isAmbiguous /
+        // displayMessage) misclassified, and DispatchService's hard-fail branch
+        // DELETED the ledger trace for what is really an ambiguous
+        // "the request may have landed" failure. Map it to Transport.
+        return try {
+            readBodyText(response)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ApiError.Transport(e.message ?: "Network error")
+        }
     }
 
     /**
@@ -1845,6 +1862,11 @@ class CodegClient(
         /** M4 会话导入三调用（scan/import_selected/import_local）同档放宽：
          *  服务端两个入口都要全量解析本机 transcript，大库分钟级。 */
         const val IMPORT_HTTP_TIMEOUT_MS = 120_000L
+
+        /** 批v200 (R3 F6): /health 是"探活"语义——引擎默认 30s 意味着对一个
+         *  黑洞地址点"测试连接"要盯着转圈看半分钟。探针主动缩到 10s，
+         *  三处调用方（测试连接/设置诊断/派发目标探测）全部受益。 */
+        const val HEALTH_HTTP_TIMEOUT_MS = 10_000L
 
         /** Trim a trailing slash so `"$baseUrl/api/<name>"` never doubles up. */
         fun normalizeBaseUrl(raw: String): String =
