@@ -311,6 +311,7 @@ class SessionDetailViewModel @Inject constructor(
     /** Debounced save on every keystroke; empty text deletes the entry (a send or a
      *  manual clear must not resurrect the text on the next visit). */
     fun saveDraft(text: String) {
+        latestDraftText = text
         draftSaveJob?.cancel()
         draftSaveJob = viewModelScope.launch {
             delay(DRAFT_SAVE_DEBOUNCE_MS)
@@ -319,6 +320,10 @@ class SessionDetailViewModel @Inject constructor(
     }
 
     private var draftSaveJob: Job? = null
+
+    /** 批v200 (R6 🟠2): mirrors the newest keystroke so [onCleared] can flush a
+     *  still-pending debounce — the debounced job itself dies with the scope. */
+    @Volatile private var latestDraftText: String? = null
 
     private suspend fun clearPersistedDraft(preSendKey: String? = null) {
         draftSaveJob?.cancel()
@@ -614,7 +619,7 @@ class SessionDetailViewModel @Inject constructor(
 
     // region Send / cancel
 
-    fun send(text: String) = send(text, withAttachments = true)
+    fun send(text: String): Boolean = send(text, withAttachments = true)
 
     /**
      * Send the composer's draft — or, with [withAttachments] `false`, a prompt the app
@@ -622,6 +627,12 @@ class SessionDetailViewModel @Inject constructor(
      * changes", which Grok expects as a follow-up turn). A generated send never
      * consumes the composer's pending attachments, so images the user was staging
      * survive.
+     *
+     * 批v200 (R6 🟡6): returns whether the send was ACCEPTED — the composer only
+     * clears on `true`. A rejected send (too-large attachments, fork in flight)
+     * used to leave the screen's unconditional `draft = ""` holding the only copy.
+     * A gate-parked send returns `true`: the screen clears and the gate dialog
+     * owns the restore (its own restoreText mechanism).
      */
     private fun send(
         text: String,
@@ -632,14 +643,14 @@ class SessionDetailViewModel @Inject constructor(
         /** P0-3: images dispatched with the idea ride INLINE (base64), exactly
          *  like composer images — never a workspace copy. */
         extraImages: List<Attachment> = emptyList(),
-    ) {
+    ): Boolean {
         val trimmed = text.trim()
         val attachments = (if (withAttachments) _ui.value.attachments else emptyList()) + extraImages
         val fileAttachments = (if (withAttachments) _ui.value.fileAttachments else emptyList()) + extraFiles
-        if ((trimmed.isEmpty() && attachments.isEmpty() && fileAttachments.isEmpty()) || _ui.value.isInFlight) return
+        if ((trimmed.isEmpty() && attachments.isEmpty() && fileAttachments.isEmpty()) || _ui.value.isInFlight) return false
         // A fork is mid-flight: the session row is about to be re-pointed, so a send
         // now would land on the wrong session (or race the re-point entirely).
-        if (_ui.value.forking) return
+        if (_ui.value.forking) return false
 
         // 2 MiB axum prompt-body ceiling (v149.2): the composer's aggregate
         // attachment cap enforces this at pick time, but a restored draft or a
@@ -648,7 +659,7 @@ class SessionDetailViewModel @Inject constructor(
         val attachmentChars = attachments.sumOf { it.base64.length }
         if (attachmentChars > AttachmentPrep.MAX_TOTAL_BYTES * 4 / 3) {
             _ui.update { it.copy(notice = appContext.getString(R.string.send_prompt_too_large)) }
-            return
+            return false
         }
 
         // 批v165 @智能体 gate: a draft carrying `codeg://agent/` only becomes a
@@ -694,9 +705,10 @@ class SessionDetailViewModel @Inject constructor(
                     replayParkedSends()
                 }
             }
-            return
+            return true
         }
         sendNow(text, attachments, fileAttachments, clearDraft = withAttachments)
+        return true
     }
 
     /** 批v165 R2 (P0): drain the parked sends. A replay that hits sendNow's
@@ -1290,6 +1302,12 @@ class SessionDetailViewModel @Inject constructor(
         reconcileJob?.cancel()
         closeStream()
         val conn = connectionId
+        // 批v200 (R6 🟠4): the cancel POST rides a fire-and-forget launch while
+        // resolveConnection happily reuses the same id for the NEXT send — a
+        // late cancel landing after that turn started killed the NEW turn.
+        // Drop the id so the next send connects fresh; the cancelled
+        // connection is dead weight (closeStream above already dropped it).
+        connectionId = null
         if (conn != null) viewModelScope.launch { runCatching { client?.cancel(conn) } }
         clearInteractivePrompts()
     }
@@ -1340,6 +1358,11 @@ class SessionDetailViewModel @Inject constructor(
     }
 
     private fun applyEvent(event: AcpEvent, seq: Long) {
+        // 批v200 (R5 🟡): lastSeq means "already applied" — an inclusive since_seq
+        // replay (or a server double-send) re-delivering the final delta must not
+        // re-apply it: appendText duplicates the tail, an append-mode ToolCallUpdate
+        // duplicates tool output. Replayed and live frames share this entry point.
+        if (seq in 1..lastSeq) return
         if (seq > 0) lastSeq = seq
         val builder = liveBuilder
         when (event) {
@@ -1486,7 +1509,19 @@ class SessionDetailViewModel @Inject constructor(
         _ui.update { it.copy(pendingPermission = null) }
         viewModelScope.launch {
             runCatching { client?.respondPermission(conn, pending.requestId, optionId) }
-                .onFailure { e -> _ui.update { it.copy(notice = e.displayMessage(), pendingPermission = pending) } }
+                .onFailure { e ->
+                    // 批v200 (R6 🟡5): restore ONLY if no newer card took the slot
+                    // while the POST was in flight — an unconditional restore
+                    // resurrected the stale card over a fresh request.
+                    _ui.update { s ->
+                        val same = s.pendingPermission?.requestId == pending.requestId
+                        if (s.pendingPermission == null || same) {
+                            s.copy(notice = e.displayMessage(), pendingPermission = pending)
+                        } else {
+                            s.copy(notice = e.displayMessage())
+                        }
+                    }
+                }
         }
     }
 
@@ -1496,7 +1531,17 @@ class SessionDetailViewModel @Inject constructor(
         _ui.update { it.copy(pendingQuestion = null) }
         viewModelScope.launch {
             runCatching { client?.answerQuestion(conn, pending.questionId, answer) }
-                .onFailure { e -> _ui.update { it.copy(notice = e.displayMessage(), pendingQuestion = pending) } }
+                .onFailure { e ->
+                    // 批v200 (R6 🟡5): same newer-card guard as [respondPermission].
+                    _ui.update { s ->
+                        val same = s.pendingQuestion?.questionId == pending.questionId
+                        if (s.pendingQuestion == null || same) {
+                            s.copy(notice = e.displayMessage(), pendingQuestion = pending)
+                        } else {
+                            s.copy(notice = e.displayMessage())
+                        }
+                    }
+                }
         }
     }
 
@@ -2022,6 +2067,15 @@ class SessionDetailViewModel @Inject constructor(
                 isDraftEditable = if (createdConversation) true else it.isDraftEditable,
             )
         }
+        // 批v200 (R6 🟠3): the screen may already be gone (cleared) — the send
+        // wiped the persisted draft at start, and the restoreDraft handoff above
+        // has no screen left to consume it: the text was lost forever (the user
+        // believes the message went out; it exists nowhere). When cleared,
+        // re-persist directly on [appScope] under the rolled-back key (the
+        // new-task key when creation rolled back).
+        if (cleared && text.isNotEmpty()) {
+            appScope.launch { runCatching { draftStore.setText(currentDraftKey(), text) } }
+        }
     }
 
     /** The screen consumes [SessionDetailUiState.restoreDraft] back into the composer once.
@@ -2258,6 +2312,18 @@ class SessionDetailViewModel @Inject constructor(
         // (bubble + draft gone, server never saw the turn). The job ends on its own;
         // its late `_ui` writes land on a StateFlow with no subscribers.
         cleared = true
+        // 批v200 (R6 🟠2): a pending debounced draft save dies with viewModelScope —
+        // leaving within 500ms of the last keystroke used to lose that text. Flush
+        // it immediately on [appScope] (same store, same key resolution).
+        draftSaveJob?.let { job ->
+            if (job.isActive) {
+                job.cancel()
+                latestDraftText?.let { text ->
+                    appScope.launch { runCatching { draftStore.setText(currentDraftKey(), text) } }
+                }
+            }
+        }
+        draftSaveJob = null
         closeStream()
         super.onCleared()
     }

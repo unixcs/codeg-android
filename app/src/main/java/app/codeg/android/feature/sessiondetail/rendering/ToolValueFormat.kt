@@ -299,10 +299,14 @@ object ToolFieldLabel {
 
     fun label(key: String): String = map[key] ?: humanize(key)
 
+    /** 批v200 (R5 🟡): hoisted out of [humanize] — unknown field keys hit it on
+     *  every composition, and a 20Hz live flush recompiled the regex each time. */
+    private val CAMEL_GAP = Regex("([a-z0-9])([A-Z])")
+
     /** `read_only` → "Read only", `timeoutMs` → "Timeout ms". */
     private fun humanize(key: String): String {
         var spaced = key.replace("_", " ")
-        spaced = spaced.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+        spaced = spaced.replace(CAMEL_GAP, "$1 $2")
         spaced = spaced.lowercase().trim()
         val first = spaced.firstOrNull() ?: return key
         return first.uppercase() + spaced.drop(1)

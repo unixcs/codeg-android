@@ -660,8 +660,10 @@ fun SessionDetailScreen(
                         viewModel.saveDraft(it)
                     },
                     onSend = {
-                        viewModel.send(draft)
-                        draft = ""
+                        // 批v200 (R6 🟡6): clear only on an ACCEPTED send — a
+                        // rejection (too-large, fork busy) must not leave the
+                        // composer empty holding no copy of the text.
+                        if (viewModel.send(draft)) draft = ""
                     },
                     isInFlight = ui.isInFlight,
                     onStop = viewModel::cancel,
@@ -876,9 +878,11 @@ fun SessionDetailScreen(
         onDismiss = { showFullscreenEditor = false },
         label = stringResource(R.string.compose_edit_fullscreen),
         onSend = {
-            showFullscreenEditor = false
-            viewModel.send(draft)
-            draft = ""
+            // 批v200 (R6 🟡6): same accepted-only clear as the compact composer.
+            if (viewModel.send(draft)) {
+                showFullscreenEditor = false
+                draft = ""
+            }
         },
         // Parity with the compact composer: no send while a turn is in flight or
         // a fork is being created (the dialog used to take these as separate flags).

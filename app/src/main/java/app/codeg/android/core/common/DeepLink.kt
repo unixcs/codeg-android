@@ -25,10 +25,12 @@ sealed interface DeepLinkRoute {
             val seg = uri.pathSegments.firstOrNull()
             return when (host) {
                 "tab" -> seg?.let { OpenTab(it.lowercase()) }
-                "conversation" -> seg?.toIntOrNull()?.let {
+                // 批v200 (R6 🟡8): ids are server-assigned positives — "-5" parses
+                // fine but can only route to a doomed load and a garbage read key.
+                "conversation" -> seg?.toIntOrNull()?.takeIf { it > 0 }?.let {
                     OpenConversation(it, uri.getQueryParameter("serverId"))
                 }
-                "project", "folder" -> seg?.toIntOrNull()?.let { OpenProject(it) }
+                "project", "folder" -> seg?.toIntOrNull()?.takeIf { it > 0 }?.let { OpenProject(it) }
                 "settings" -> seg?.let { OpenSettings(it.lowercase()) }
                 else -> null
             }

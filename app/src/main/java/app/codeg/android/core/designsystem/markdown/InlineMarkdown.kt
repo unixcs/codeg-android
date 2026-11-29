@@ -247,10 +247,18 @@ private fun parseInline(
                 }
             }
 
-            // Italic (single * or _).
+            // Italic (single * or _). 批v200 (R5 🟡): `_` additionally needs word
+            // boundaries on BOTH sides (CommonMark's intra-word rule) — agent
+            // output is full of snake_case_name, which used to italicize the
+            // middle. `*` keeps its simple pairing.
             (c == '*' || c == '_') -> {
                 val end = raw.indexOf(c, i + 1)
-                if (end > i) {
+                val emphOk = end > i && (
+                    c == '*' ||
+                        (i == 0 || !raw[i - 1].isLetterOrDigit()) &&
+                            (end == n - 1 || !raw[end + 1].isLetterOrDigit())
+                    )
+                if (emphOk) {
                     flushPlain()
                     builder.withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                         parseInline(builder, raw.substring(i + 1, end), linkColor, codeBg, codeColor)

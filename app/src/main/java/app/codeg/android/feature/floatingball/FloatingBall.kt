@@ -569,7 +569,11 @@ private fun Modifier.pointerInputBall(
                     // A second finger while the primary is down is ambiguous — abort
                     // the whole gesture without firing (stricter than the web's ignore).
                     if (event.changes.any { it.id != down.id && it.pressed }) {
+                        // 批v200 (R6 🟡7): same mid-drag persistence as the
+                        // consumed-release cancel below — capture before cancel().
+                        val wasDragging = classifier.isDragging
                         classifier.cancel()
+                        if (wasDragging) onDragEnd(getPos())
                         break
                     }
                     val main = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -580,7 +584,15 @@ private fun Modifier.pointerInputBall(
                         // consumed (how detectTapGestures spots it). A consumed
                         // release aborts without firing; a clean one finishes.
                         if (main.isConsumed) {
+                            // 批v200 (R6 🟡7): a system-cancelled release (来电,
+                            // 分屏) aborts here — but cancel() clears isDragging,
+                            // so capture first. A mid-drag cancel used to leave the
+                            // ball visually parked at the drag position while the
+                            // persistence callback never fired: next launch it
+                            // sprang back to the old spot.
+                            val wasDragging = classifier.isDragging
                             classifier.cancel()
+                            if (wasDragging) onDragEnd(getPos())
                         } else {
                             // Container-frame finger position at release: the ball
                             // has been moving under the finger, so re-derive the
