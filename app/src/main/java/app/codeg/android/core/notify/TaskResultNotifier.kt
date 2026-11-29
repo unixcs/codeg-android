@@ -117,11 +117,7 @@ class TaskResultNotifier @Inject constructor(
      *  formulas; the 批v179 test-notification fix, applied to the real chains). */
     private val eventSeq = java.util.concurrent.atomic.AtomicInteger(0)
 
-    /** 批v200: the per-process health probe fires at most once ([probeNotificationHealth]). */
-    @Volatile
-    private var healthProbed = false
-
-    /** Hot settings copy for event-time reads (defaults until DataStore lands). */
+    /** 批v200: hot settings copy for event-time reads (defaults until DataStore lands). */
     @Volatile
     private var settings: AppSettings = AppSettings()
 
@@ -219,7 +215,7 @@ class TaskResultNotifier @Inject constructor(
         // user leaves the app, and background alerts are the point.
         if (appForeground.fg.value && ForegroundBoard.onBoard.value) return
         val ctx = LocaleManager.wrapReadOnly(context)
-        probeNotificationHealth(resultChannel())
+        NotificationHealthProbe.probe(context, resultChannel())
         val id = taskNotificationId(transition.serverId, transition.taskId, eventSeq.incrementAndGet())
         val text = ctx.getString(
             if (transition.to == "done") R.string.notify_task_done else R.string.notify_task_failed,
@@ -259,7 +255,7 @@ class TaskResultNotifier @Inject constructor(
             ForegroundConversation.ref.value == SessionRef(event.serverId, event.conversationId)
         ) return
         val ctx = LocaleManager.wrapReadOnly(context)
-        probeNotificationHealth(resultChannel())
+        NotificationHealthProbe.probe(context, resultChannel())
         // 批v200: fresh id per turn — the stable per-conversation id made every
         // turn after the first a silent UPDATE (setOnlyAlertOnce), and MIUI
         // never banners a re-post, so the switch fired once per conversation
@@ -326,7 +322,7 @@ class TaskResultNotifier @Inject constructor(
             // gate as the task/turn checks (批v161.3 R1).
             if (appForeground.fg.value && ForegroundBoard.onBoard.value) return
             val ctx = LocaleManager.wrapReadOnly(context)
-            probeNotificationHealth(resultChannel())
+            NotificationHealthProbe.probe(context, resultChannel())
             val id = automationNotificationId(serverId, settled.runId)
             val title = automationName?.takeIf { it.isNotBlank() }
                 ?: ctx.getString(R.string.notify_automation_fallback, settled.automationId)
@@ -359,7 +355,7 @@ class TaskResultNotifier @Inject constructor(
     private fun onDeviceDown(event: DeviceDownEvent): Unit = synchronized(lock) {
         if (!settings.notifyDeviceEventsEnabled) return
         val ctx = LocaleManager.wrapReadOnly(context)
-        probeNotificationHealth(InteractiveNotifier.CHANNEL_DEVICE_EVENTS)
+        NotificationHealthProbe.probe(context, InteractiveNotifier.CHANNEL_DEVICE_EVENTS)
         val id = deviceNotificationId(event.serverId)
         val notification = NotificationCompat.Builder(ctx, InteractiveNotifier.CHANNEL_DEVICE_EVENTS)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -393,29 +389,6 @@ class TaskResultNotifier @Inject constructor(
 
     private fun notificationManager(): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-    /** 批v200: per-process one-shot health probe (R1 🔴2/🟠7 minimal trace). A
-     *  revoked POST_NOTIFICATIONS grant or a user-deleted/demoted channel turns
-     *  notify() into a silent no-op on some ROMs — the runCatching posts below
-     *  never see a failure and a 「收不到通知」 report becomes undiagnosable.
-     *  Logs once; the Settings page's channel-guide row is the actionable fix. */
-    private fun probeNotificationHealth(channelId: String) {
-        if (healthProbed) return
-        healthProbed = true
-        try {
-            val nm = notificationManager()
-            if (!nm.areNotificationsEnabled()) {
-                Log.w(TAG, "notification health: POST_NOTIFICATIONS revoked — every alert class stays silent until re-granted")
-                return
-            }
-            val channel = nm.getNotificationChannel(channelId)
-            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
-                Log.w(TAG, "notification health: channel $channelId deleted/demoted by the user — posts on it are silent")
-            }
-        } catch (_: Exception) {
-            // A probe must never break a post.
-        }
-    }
 
     /** 批v176: refresh the result group's summary (caller holds [lock] and just
      *  posted a grouped child; [ctx] is the localized wrapper). One summary per

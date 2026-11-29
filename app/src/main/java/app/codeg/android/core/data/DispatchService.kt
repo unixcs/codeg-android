@@ -483,7 +483,11 @@ class DispatchService @Inject constructor(
         e is java.io.IOException ||
             e is ApiError.Transport
 
-    private suspend fun confirm(
+    /** 批v200 (R9 F2): shared with the inbox's manual UNKNOWN probe — the two
+     *  confirm paths must replay the SAME post-create steps (schedule,
+     *  autoStart, board membership, attachment-copy cleanup), or a manual
+     *  check silently drops the schedule intent and leaks the private copies. */
+    suspend fun confirm(
         request: DispatchRef,
         todoId: Int,
         profile: app.codeg.android.core.datastore.ServerProfile,

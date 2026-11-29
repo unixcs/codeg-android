@@ -206,7 +206,7 @@ class SessionListViewModel @Inject constructor(
                         // endpoint still matches, so device edits rebind (R3-2b).
                         if (profile != null && !singleStale &&
                             profile.id == loadedProfileId &&
-                            "${profile.id}|${profile.baseUrl}" == loadedEndpoint &&
+                            "${profile.id}|${profile.baseUrl}|${repository.token(profile.id)?.hashCode()}" == loadedEndpoint &&
                             _ui.value.hasLoaded
                         ) {
                             // collectLatest already cancelled any in-flight fetch;
@@ -243,7 +243,10 @@ class SessionListViewModel @Inject constructor(
             _ui.value = SessionListUiState()
             return
         }
-        val endpoint = "${profile.id}|${profile.baseUrl}"
+        // 批v200 (R9 F4): the skip guard compares against THIS key — the token
+        // fingerprint must ride it on BOTH sides, or the guard can never match
+        // (the R7 🟠2 one-sided key silently disabled the R2-6 skip entirely).
+        val endpoint = "${profile.id}|${profile.baseUrl}|${repository.token(profile.id)?.hashCode()}"
         val changed = endpoint != loadedEndpoint
         loadedEndpoint = endpoint
         val resolved = repository.client(profile)
@@ -808,6 +811,12 @@ class SessionListViewModel @Inject constructor(
     fun setPinned(conversation: ConversationSummary, pinned: Boolean) {
         val active = client ?: return
         val previous = _ui.value.conversations
+        // 批v200 (R7 🟠1): a rollback must never write this snapshot over a list
+        // that changed hands — conversation ids are server-local autoincrements,
+        // so after a device switch (or a full refetch) `previous` belongs to a
+        // different list and would clobber it wholesale.
+        val profileAtStart = loadedProfileId
+        val genAtStart = fetchGeneration
         _ui.update { state ->
             state.copy(
                 conversations = state.conversations.map {
@@ -819,6 +828,7 @@ class SessionListViewModel @Inject constructor(
             try {
                 active.setPinned(conversation.id, pinned)
             } catch (e: Exception) {
+                if (loadedProfileId != profileAtStart || fetchGeneration != genAtStart) return@launch
                 _ui.update { it.copy(conversations = previous, error = e.displayMessage()) }
             }
         }
@@ -835,6 +845,10 @@ class SessionListViewModel @Inject constructor(
     fun delete(conversation: ConversationSummary) {
         val active = client ?: return
         val previous = _ui.value.conversations
+        // 批v200 (R7 🟠1): same guard as [setPinned] — never restore a stale
+        // snapshot over a switched device / refetched list.
+        val profileAtStart = loadedProfileId
+        val genAtStart = fetchGeneration
         _ui.update { state ->
             state.copy(conversations = state.conversations.filterNot { it.id == conversation.id })
         }
@@ -846,6 +860,7 @@ class SessionListViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (loadedProfileId != profileAtStart || fetchGeneration != genAtStart) return@launch
                 _ui.update { it.copy(conversations = previous, error = e.displayMessage()) }
             }
         }
@@ -863,16 +878,25 @@ class SessionListViewModel @Inject constructor(
             _ui.update { it.copy(error = appContext.getString(R.string.sessions_missing_token)) }
             return
         }
+        // 批v200 (R7 🟠1): the awaited server call returns AFTER an arbitrary
+        // delay — patch only while still on the same device's list, or the id
+        // match would rename the WRONG row on a colliding list (ids are
+        // server-local). Skipped patches converge via conversationsChanged.
+        val profileAtStart = loadedProfileId
+        val genAtStart = fetchGeneration
         viewModelScope.launch {
             try {
                 active.renameConversation(conversation.id, title)
-                _ui.update { state -> state.copy(conversations = state.conversations.map {
-                    if (it.id == conversation.id) it.copy(title = title) else it
-                }) }
+                if (loadedProfileId == profileAtStart && fetchGeneration == genAtStart) {
+                    _ui.update { state -> state.copy(conversations = state.conversations.map {
+                        if (it.id == conversation.id) it.copy(title = title) else it
+                    }) }
+                }
                 repository.notifyConversationsChanged()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (loadedProfileId != profileAtStart || fetchGeneration != genAtStart) return@launch
                 _ui.update { it.copy(error = e.displayMessage()) }
             }
         }

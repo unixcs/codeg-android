@@ -886,10 +886,17 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 // 批v160 W8: notification links carry the OWNING device — switch to
                 // it first (same single-flight dance as every cross-device open),
                 // otherwise server-local ids resolve against the wrong device.
-                // Unknown / stale device ids degrade to the legacy selected-device
-                // open (target = null).
+                // 批v200 (R8 🟠1): a link from a DELETED device must not fall back
+                // to the selected device — ids collide server-locally, so that
+                // opens (and marks read) the WRONG session on another device. No
+                // surviving owner → abandon the jump and land on Chats. The
+                // servers.isNotEmpty() guard keeps the genuine cold-start race
+                // (profile store not yet emitted) on the legacy path instead of
+                // bouncing a valid link.
                 val target = route.serverId?.takeIf { s -> servers.any { it.id == s } }
-                if (target != null && target != selectedProfile?.id) {
+                if (route.serverId != null && target == null && servers.isNotEmpty()) {
+                    jumpToTab(HomeTab.CHATS)
+                } else if (target != null && target != selectedProfile?.id) {
                     handoffTo(target) { openConversationAndMark(target, route.id) }
                 } else {
                     openConversationAndMark(target, route.id)

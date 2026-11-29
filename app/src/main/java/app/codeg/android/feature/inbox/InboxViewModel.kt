@@ -207,6 +207,20 @@ class InboxViewModel @Inject constructor(
         attachments: List<LocalAttachment>? = null,
     ) {
         val existing = source ?: id?.let { key -> _ui.value.ideas.firstOrNull { it.id == key } }
+        // 批v200 (R9 F1): the editor was opened on an idea that has ALREADY been
+        // dispatched and removed (CONFIRMED deletes the row). Recreating it here
+        // would mint a fresh UUID — the ledger's double-create gate only matches
+        // UNKNOWN refs, so re-dispatching the resurrected copy would create a
+        // SECOND server task. Refuse instead of resurrecting.
+        if (existing == null && id != null) {
+            val dispatched = dispatchStore.refs.first().any { it.ideaId == id }
+            if (dispatched) {
+                _ui.value = _ui.value.copy(
+                    dispatchError = "该想法已派发成功并从收件箱移除，不再重复保存",
+                )
+                return
+            }
+        }
         if (title.isBlank() && description.isBlank() && attachments.isNullOrEmpty() &&
             existing?.attachments.isNullOrEmpty() != false
         ) {
@@ -662,6 +676,11 @@ class InboxViewModel @Inject constructor(
                 // the server never receives a past scheduledAt (it would run
                 // immediately — the exact behavior the guard warns against).
                 val effectiveSchedule = scheduleLocalMillis?.takeIf { it > System.currentTimeMillis() }
+                // 批v200 (R8 🟡): the drop above used to be silent — a draft
+                // redispatched the next day (or after the 30s-ticker stale window)
+                // just created its task immediately (autoStart) or parked it in
+                // the todo forever (no schedule, no start), with zero hint why.
+                val scheduleDropped = scheduleLocalMillis != null && effectiveSchedule == null
                 // Same stale-selection check the handoff sheet has: the folder
                 // list reloads when the device changes; a restored sheet state
                 // could carry another device's folder id. 批v193: skipped on the
@@ -700,6 +719,9 @@ class InboxViewModel @Inject constructor(
                         // exists); it surfaces as a note warning against
                         // re-dispatching the same idea.
                         var note = outcome.scheduleNote
+                        if (scheduleDropped) {
+                            note = listOfNotNull(note, "所选定时已过期，任务未按定时创建").joinToString("；")
+                        }
                         if (idea != null) {
                             try {
                                 ideaStore.delete(idea.id)
@@ -864,8 +886,34 @@ class InboxViewModel @Inject constructor(
                     // flight — write back only onto a live row, never resurrect
                     // a tombstone (same rule as DispatchService.confirm).
                     val stillLive = dispatchStore.refs.first().any { it.requestId == requestId }
+                    // 批v200 (R9 F2): post-create notes from the shared confirm
+                    // pipeline, surfaced in the success branch below.
+                    var confirmNote: String? = null
                     if (stillLive) {
-                        dispatchStore.put(ref.copy(remoteTodoId = matchId, state = DispatchState.CONFIRMED))
+                        // 批v200 (R9 F2/F6): confirm through DispatchService's
+                        // shared pipeline — schedule intent (if not expired),
+                        // autoStart for immediate sends, board membership, and
+                        // the attachment-copy cleanup all replayed exactly like
+                        // the automatic probe; the old manual path wrote the
+                        // ledger row and stopped, so a scheduled task stayed in
+                        // the todo forever and .codeg staging files leaked.
+                        val profile = repository.profiles.first().firstOrNull { it.id == ref.serverId }
+                        if (profile != null && !ref.sessionMode) {
+                            val schedule = ref.scheduleLocalMillis?.takeIf { it > System.currentTimeMillis() }
+                            if (ref.scheduleLocalMillis != null && schedule == null) {
+                                confirmNote = "所选定时已过期，任务未按定时创建"
+                            }
+                            val outcome = dispatchService.confirm(ref, matchId, profile, schedule, ref.autoStart)
+                            if (outcome is DispatchOutcome.Confirmed) {
+                                confirmNote = listOfNotNull(confirmNote, outcome.scheduleNote)
+                                    .filterNotNull().joinToString("；").ifEmpty { null }
+                            }
+                        } else {
+                            // Device gone since dispatch, or a session-mode ref
+                            // (arming below handles sessions; scheduling a
+                            // session id is meaningless) — plain ledger write.
+                            dispatchStore.put(ref.copy(remoteTodoId = matchId, state = DispatchState.CONFIRMED))
+                        }
                         if (ref.sessionMode) {
                             // 探针确认的会话同样武装自动起跑（第1轮派发审查修正）：
                             // 与 DispatchService 的两条确认路同权——否则跳转时机已
@@ -890,7 +938,9 @@ class InboxViewModel @Inject constructor(
                         }
                     }
                     _ui.value = _ui.value.copy(
-                        dispatchError = null,
+                        // 批v200 (R9 F2): a schedule/start failure replayed by the
+                        // manual confirm surfaces here, same channel as scheduleNote.
+                        dispatchError = confirmNote,
                         lastCreated = "${ref.serverId}:$matchId",
                         // Resolved as created — definitely not clear to re-send.
                         probeClearedIds = _ui.value.probeClearedIds - requestId,
@@ -1102,7 +1152,14 @@ class InboxViewModel @Inject constructor(
             }
             // 旧行留守：完成台的旧行退场，在途/失败台的旧行继续显示（带着
             // 该台的小条，说明这行不是最新）。
-            val staleByKey = cached.rows.associateBy { it.serverId to it.conversationId }
+            // 批v200 (R9 F5): rows from a device that no longer exists never
+            // enter doneDevices, so the "not done yet" keep used to carry them
+            // forever — tapping one reports 目标设备不存在 with no explanation.
+            // Drop stale rows whose device is gone from the visible set.
+            val profileIds = profiles.map { it.id }.toSet()
+            val staleByKey = cached.rows
+                .filter { it.serverId in profileIds }
+                .associateBy { it.serverId to it.conversationId }
             val doneDevices = mutableSetOf<String>()
             val freshRows = mutableListOf<SessionPickerRow>()
             var anySuccess = false

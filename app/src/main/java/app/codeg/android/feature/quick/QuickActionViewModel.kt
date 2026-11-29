@@ -217,7 +217,15 @@ class QuickActionViewModel @Inject constructor(
                 }
                 // A schedule time that already passed can't be honored — the
                 // form's 30s-ticker guard has a stale window; normalize here.
+                // 批v200 (R8 🟡): the drop used to be silent — the task then ran
+                // immediately (autoStart) or parked in the todo forever, with no
+                // hint why. There is no note channel on this host's success path,
+                // so a stale pick hard-fails instead of quietly changing semantics.
                 val effectiveSchedule = submit.scheduleLocalMillis?.takeIf { it > System.currentTimeMillis() }
+                if (submit.scheduleLocalMillis != null && effectiveSchedule == null) {
+                    fail("所选定时已过期，请重新选择定时或取消定时后再派发")
+                    return@launch
+                }
                 // Stale-selection check (v146 invariant, host-owned): the folder
                 // list reloads when the device changes; a restored state could
                 // carry another device's folder id.

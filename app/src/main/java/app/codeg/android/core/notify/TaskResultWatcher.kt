@@ -180,8 +180,14 @@ class TaskResultWatcher @Inject constructor(
 
     private suspend fun pollOnceLocked() {
         restoreBaselineOnce()
+        // 批v200 (R10 #2): the NOTIFICATION layer follows `visible` only. The old
+        // `includeInAll` filter made 「全部中跳过」 silently kill task-result and
+        // device-down alerts for that device — a global background notifier is
+        // not an aggregate feed, and the contract (ServerProfile.includeInAll)
+        // only promises aggregate-UI opt-out. InteractiveRequestWatcher and
+        // GlobalEventWatcher already filter `visible` alone.
         val profiles = repository.profiles.first()
-            .filter { it.visible && it.includeInAll }
+            .filter { it.visible }
         // Nothing aggregated → nothing to watch, and nothing may be misreported.
         if (profiles.isEmpty()) return
         val liveIds = profiles.map { it.id }.toSet()

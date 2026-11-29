@@ -215,6 +215,10 @@ class InteractiveNotifier @Inject constructor(
             }
             // 批v200 (R1 🔴3): log failures (revoked permission, deleted channel)
             // instead of swallowing them — notify() can silently no-op.
+            // 批v200 (R8 🟠2): the P0 approval channel joins the shared health
+            // probe — it is the ONE channel whose silence hides an agent blocked
+            // on a permission/question, previously probed by nobody.
+            NotificationHealthProbe.probe(context, CHANNEL_INTERACTIVE)
             runCatching { nm.notify(id, buildNotification(items)) }
                 .onFailure { Log.w(TAG, "interactive notify failed: ${it.message}") }
             posted[groupKey] = id

@@ -43,9 +43,17 @@ class ServerStore @Inject constructor(
             val idx = list.indexOfFirst { it.id == profile.id }
             if (idx >= 0) list[idx] = profile else list.add(profile)
             prefs[PROFILES] = json.encodeToString(list)
-            if (prefs[SELECTED] == null) prefs[SELECTED] = profile.id
+            if (prefs[SELECTED] == null) prefs[SELECTED] = autoSelectId(list, profile)
         }
     }
+
+    /** 批v200 (R10 #3): the recovery pick for a selection-less store must not
+     *  focus a HIDDEN device (delete() explicitly refuses to; update/upsert
+     *  used to — touching a hidden device's flag made the shell point at a
+     *  device no day-to-day surface lists). Falls back to the touched profile
+     *  only when nothing visible exists. */
+    private fun autoSelectId(list: List<ServerProfile>, touched: ServerProfile): String =
+        list.firstOrNull { it.visible }?.id ?: touched.id
 
     /** Atomic transform of one profile, evaluated inside the DataStore transaction.
      *  Read-modify-write across two `edit` calls (read `profiles.first()`, then
@@ -60,8 +68,9 @@ class ServerStore @Inject constructor(
             updated[idx] = transform(list[idx])
             prefs[PROFILES] = json.encodeToString(updated)
             // Parity with [upsert]: a store with no selection (e.g. every device was
-            // hidden, which clears it) recovers as soon as one is touched again.
-            if (prefs[SELECTED] == null) prefs[SELECTED] = id
+            // hidden, which clears it) recovers as soon as one is touched again —
+            // 批v200 (R10 #3): recovery prefers a VISIBLE device (see [autoSelectId]).
+            if (prefs[SELECTED] == null) prefs[SELECTED] = autoSelectId(updated, updated[idx])
         }
     }
 
@@ -74,6 +83,27 @@ class ServerStore @Inject constructor(
             prefs[PROFILES] = json.encodeToString(list)
             if (prefs[SELECTED] == id) {
                 val next = list.firstOrNull { it.visible }?.id
+                if (next != null) prefs[SELECTED] = next else prefs.remove(SELECTED)
+            }
+        }
+    }
+
+    /** 批v200 (R7 🟡): the Servers screen's HIDE path — flag flip and the
+     *  selected-device fallback land in ONE edit. The two-write version
+     *  (update, then select) left the shell pointing at a freshly hidden device
+     *  when the process died (or the second write threw) in between. Mirrors
+     *  [delete]'s atomic fallback. */
+    suspend fun hideAndReselect(id: String) {
+        dataStore.edit { prefs ->
+            val list = decodeForWrite(prefs)
+            val idx = list.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                val updated = list.toMutableList()
+                updated[idx] = updated[idx].copy(visible = false)
+                prefs[PROFILES] = json.encodeToString(updated)
+            }
+            if (prefs[SELECTED] == id) {
+                val next = list.firstOrNull { it.id != id && it.visible }?.id
                 if (next != null) prefs[SELECTED] = next else prefs.remove(SELECTED)
             }
         }

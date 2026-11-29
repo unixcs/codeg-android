@@ -1868,9 +1868,22 @@ class CodegClient(
          *  三处调用方（测试连接/设置诊断/派发目标探测）全部受益。 */
         const val HEALTH_HTTP_TIMEOUT_MS = 10_000L
 
-        /** Trim a trailing slash so `"$baseUrl/api/<name>"` never doubles up. */
-        fun normalizeBaseUrl(raw: String): String =
-            raw.trim().trimEnd('/')
+        /** 批v200 (R7 🟡): normalize a pasted device URL — trim, strip a trailing
+         *  slash so `"$baseUrl/api/<name>"` never doubles, default the scheme to
+         *  http:// when the paste omitted it (LAN devices; a bare "host:8080"
+         *  used to fail at request time with a cryptic scheme error), and strip
+         *  a trailing /api segment (the client appends /api itself; the doubled
+         *  path 404s forever). Pure string work: anything still malformed fails
+         *  at request time exactly as before. */
+        private val SCHEME_PREFIX = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
+
+        fun normalizeBaseUrl(raw: String): String {
+            var s = raw.trim().trimEnd('/')
+            if (s.isNotEmpty() && !SCHEME_PREFIX.containsMatchIn(s)) s = "http://$s"
+            val apiIdx = s.lastIndexOf("/api")
+            if (apiIdx > 0 && apiIdx == s.length - 4) s = s.substring(0, apiIdx).trimEnd('/')
+            return s
+        }
         /**
          * fleet M1: parse a bare JSON number response (`3`), lenient about quotes
          * (`"3"`) and whitespace. Null = not a number (caller decides degrade).

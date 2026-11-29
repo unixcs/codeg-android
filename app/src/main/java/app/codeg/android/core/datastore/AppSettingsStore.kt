@@ -853,6 +853,21 @@ class AppSettingsStore @Inject constructor(
         }
     }
 
+    /** 批v200 (R10 #7): sweep a deleted device's read marks — its keys are
+     *  never hit again and only grow the map. No-op (and no write) when the
+     *  map has no such keys. */
+    suspend fun clearReadMarksForServer(serverId: String) {
+        dataStore.edit { prefs ->
+            val current = prefs[SESSION_READ_MARKS]?.let { raw ->
+                runCatching { Json.decodeFromString(ReadMarksSerde.serializer(), raw).marks }
+                    .getOrDefault(emptyMap())
+            } ?: return@edit
+            val next = current.filterKeys { !it.startsWith("$serverId:") }
+            if (next.size == current.size) return@edit
+            prefs[SESSION_READ_MARKS] = Json.encodeToString(ReadMarksSerde.serializer(), ReadMarksSerde(next))
+        }
+    }
+
     private companion object {
         val MODE = stringPreferencesKey("theme_mode")
         val ACCENT = stringPreferencesKey("accent_id")

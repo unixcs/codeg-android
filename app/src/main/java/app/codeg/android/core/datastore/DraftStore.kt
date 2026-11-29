@@ -91,6 +91,16 @@ class DraftStore @Inject constructor(
 
     suspend fun clearDraft(key: String) = setDraft(key, "", "")
 
+    /** 批v200 (R10 #7): a deleted device's drafts are unreachable forever (ids
+     *  are server-local, never reused) — the entries, including any un-sent
+     *  text, must not sit in the prefs file indefinitely. One atomic sweep. */
+    suspend fun removeForServer(serverId: String) {
+        dataStore.edit { prefs ->
+            val map = decodeForWrite(prefs).filterKeys { !it.startsWith("$serverId:") }
+            prefs[KEY] = json.encodeToString(SERIALIZER, map)
+        }
+    }
+
     private fun decode(raw: String?): Map<String, DraftEntry> =
         raw?.let { runCatching { json.decodeFromString(SERIALIZER, it) }.getOrNull() } ?: emptyMap()
 
