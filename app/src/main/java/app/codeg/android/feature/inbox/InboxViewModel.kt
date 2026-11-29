@@ -898,20 +898,28 @@ class InboxViewModel @Inject constructor(
                         // ledger row and stopped, so a scheduled task stayed in
                         // the todo forever and .codeg staging files leaked.
                         val profile = repository.profiles.first().firstOrNull { it.id == ref.serverId }
-                        if (profile != null && !ref.sessionMode) {
-                            val schedule = ref.scheduleLocalMillis?.takeIf { it > System.currentTimeMillis() }
-                            if (ref.scheduleLocalMillis != null && schedule == null) {
+                        if (profile != null) {
+                            // Session refs pass schedule=null/autoStart=false —
+                            // confirm() then only does the ledger write, board
+                            // membership and attachment cleanup (task-only
+                            // schedule/start are meaningless for a session id;
+                            // arming below handles the session's own start).
+                            val schedule = if (ref.sessionMode) null
+                            else ref.scheduleLocalMillis?.takeIf { it > System.currentTimeMillis() }
+                            if (!ref.sessionMode && ref.scheduleLocalMillis != null && schedule == null) {
                                 confirmNote = "所选定时已过期，任务未按定时创建"
                             }
-                            val outcome = dispatchService.confirm(ref, matchId, profile, schedule, ref.autoStart)
+                            val outcome = dispatchService.confirm(
+                                ref, matchId, profile, schedule,
+                                if (ref.sessionMode) false else ref.autoStart,
+                            )
                             if (outcome is DispatchOutcome.Confirmed) {
                                 confirmNote = listOfNotNull(confirmNote, outcome.scheduleNote)
                                     .filterNotNull().joinToString("；").ifEmpty { null }
                             }
                         } else {
-                            // Device gone since dispatch, or a session-mode ref
-                            // (arming below handles sessions; scheduling a
-                            // session id is meaningless) — plain ledger write.
+                            // Device gone since dispatch — nothing to replay;
+                            // keep the plain ledger write so the ref still resolves.
                             dispatchStore.put(ref.copy(remoteTodoId = matchId, state = DispatchState.CONFIRMED))
                         }
                         if (ref.sessionMode) {
