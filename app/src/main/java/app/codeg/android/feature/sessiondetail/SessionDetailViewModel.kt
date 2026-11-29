@@ -984,8 +984,22 @@ class SessionDetailViewModel @Inject constructor(
             )
             reattachIfLive()
         } catch (e: Exception) {
+            // 批v200 (R3 F2): the cached client captured its bearer at construction,
+            // and a rotated/revoked token 401s forever until it is rebuilt (token
+            // edits never emit on the profile flow). Re-resolve so the next send
+            // carries the current token; the notice still surfaces this attempt.
+            if (e is ApiError.Unauthorized) reResolveClient()
             discardOptimistic(userTurn, text, attachments, createdConversation, createdId, notice = e.displayMessage())
         }
+    }
+
+    /** 批v200 (R3 F2): rebuild the cached client from the CURRENT stored token
+     *  ([ServerRepository.client] re-reads the keystore on every call). Null
+     *  (token cleared) leaves the field as-is — the `?: return` guards keep
+     *  their existing no-op behavior. */
+    private suspend fun reResolveClient() {
+        val p = profile ?: return
+        repository.client(p)?.let { client = it }
     }
 
     /** One send attempt: resolve (or force-fresh) a connection, attach, then prompt. */
@@ -2332,6 +2346,9 @@ class SessionDetailViewModel @Inject constructor(
                     // connection is alive) the live id does too, so the retry resolves
                     // a fresh one.
                     evictSnapshotCache()
+                    // 批v200 (R3 F2): a rotated token 401s here too — re-resolve so
+                    // the retry (fork re-creates the session) carries the fresh bearer.
+                    if (e is ApiError.Unauthorized) reResolveClient()
                     if (e !is ApiError.TurnInProgress) connectionId = null
                     val msg = if (e is ApiError.TurnInProgress) {
                         appContext.getString(R.string.fork_turn_in_progress)

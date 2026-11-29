@@ -542,9 +542,13 @@ class CodegClient(
     suspend fun gitShowDiff(path: String, commit: String, file: String? = null): String =
         decodeBareString(send("git_show_diff", encode(GitShowDiffBody(path, commit, file))))
 
-    /** Clone a repo into [targetDir] (full destination path). Long-running. */
+    /** Clone a repo into [targetDir] (full destination path). Long-running —
+     *  the server replies only after the clone finishes, so this opts into
+     *  [GIT_HTTP_TIMEOUT_MS] (R3 F1: the engine's 30s read timeout killed any
+     *  real clone client-side while the server kept going; the user then saw a
+     *  Transport failure and could re-trigger duplicate work). */
     suspend fun cloneRepository(url: String, targetDir: String, credentials: GitCredentials?) {
-        send("clone_repository", encode(CloneRepositoryBody(url, targetDir, credentials)))
+        send("clone_repository", encode(CloneRepositoryBody(url, targetDir, credentials)), timeoutMs = GIT_HTTP_TIMEOUT_MS)
     }
 
     /** Local + remote + worktree branch names. */
@@ -590,15 +594,18 @@ class CodegClient(
      * throws `authentication_failed` when none match.
      */
     suspend fun gitPush(path: String, remote: String? = null, credentials: GitCredentials? = null, folderId: Int? = null): GitPushResult =
-        sendDecoded("git_push", encode(GitPushBody(folderId, path, remote, credentials)), GitPushResult.serializer())
+        // 批v200 (R3 F1): same 30s-misfire story as the clone — a big push
+        // server-side outruns the engine default while the client already
+        // reports Transport failure (and a retry could double-push).
+        sendDecoded("git_push", encode(GitPushBody(folderId, path, remote, credentials)), GitPushResult.serializer(), timeoutMs = GIT_HTTP_TIMEOUT_MS)
 
     /** Pull (fetch + merge) the current branch's upstream; reports changed files + any conflict. */
     suspend fun gitPull(path: String, credentials: GitCredentials? = null): GitPullResult =
-        sendDecoded("git_pull", encode(GitPullBody(path, credentials)), GitPullResult.serializer())
+        sendDecoded("git_pull", encode(GitPullBody(path, credentials)), GitPullResult.serializer(), timeoutMs = GIT_HTTP_TIMEOUT_MS)
 
     /** Fetch all remotes. Returns the raw fetch summary text (bare JSON string). */
     suspend fun gitFetch(path: String, credentials: GitCredentials? = null): String =
-        decodeBareString(send("git_fetch", encode(GitFetchBody(path, credentials))))
+        decodeBareString(send("git_fetch", encode(GitFetchBody(path, credentials)), timeoutMs = GIT_HTTP_TIMEOUT_MS))
 
     /** Branch + remotes + tracking remote — drives the Commits tab sync header. */
     suspend fun gitPushInfo(path: String): GitPushInfo =
@@ -1829,6 +1836,11 @@ class CodegClient(
         /** token_usage_sync 的专用读上限——服务端同步跑完才回包，首台大库
          *  存量机器解析全部会话可能远超共享引擎的 30s readTimeout。 */
         const val SYNC_HTTP_TIMEOUT_MS = 120_000L
+
+        /** 批v200 (R3 F1): git 长操作（clone/push/pull/fetch）专用读上限——
+         *  服务端跑完才回包，30s 引擎默认先掐断客户端而服务端还在干活。
+         *  clone 大库可能超过 SYNC 的 120s，给到 5 分钟。 */
+        const val GIT_HTTP_TIMEOUT_MS = 300_000L
 
         /** M4 会话导入三调用（scan/import_selected/import_local）同档放宽：
          *  服务端两个入口都要全量解析本机 transcript，大库分钟级。 */

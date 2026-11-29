@@ -220,6 +220,18 @@ class ProjectDetailViewModel @Inject constructor(
     private val client: CodegClient? get() = _ui.value.client
     private val repoPath: String? get() = _ui.value.folder?.path
 
+    /** 批v200 (R3 F2): the cached client captured its bearer at construction, and a
+     *  rotated/revoked token 401s forever until it is rebuilt (token edits never emit
+     *  on the profile flow). Re-resolve from the repository — [ServerRepository.client]
+     *  re-reads the keystore on every call — so the next tab-level op carries the
+     *  current token. Mirror of SearchViewModel's Unauthorized handling. */
+    private suspend fun reResolveClient() {
+        val p = _ui.value.profile ?: return
+        repository.client(p)?.let { fresh ->
+            _ui.update { it.copy(client = fresh) }
+        }
+    }
+
     private var credentialDeferred: CompletableDeferred<GitCredentialOutcome?>? = null
     private var promptSeq = 0L
 
@@ -231,8 +243,13 @@ class ProjectDetailViewModel @Inject constructor(
     suspend fun gitCommit(message: String, files: List<String>) {
         val c = client ?: throw IllegalStateException("No connection")
         val path = repoPath ?: throw IllegalStateException("No folder")
-        val result = c.gitCommit(path, message, files, folderId = _ui.value.folder?.id)
-        setBanner(GitBannerKind.SUCCESS, quantity(R.plurals.git_committed, result.committedFiles))
+        try {
+            val result = c.gitCommit(path, message, files, folderId = _ui.value.folder?.id)
+            setBanner(GitBannerKind.SUCCESS, quantity(R.plurals.git_committed, result.committedFiles))
+        } catch (e: ApiError.Unauthorized) {
+            reResolveClient()
+            throw e
+        }
         didMutate()
     }
 
@@ -334,6 +351,10 @@ class ProjectDetailViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiError) {
+                // 批v200 (R3 F2): a bearer-level 401 (Unauthorized) is NOT a git-remote
+                // auth failure — re-resolve the client so the next op uses the current
+                // token instead of 401ing forever on the cached one.
+                if (e is ApiError.Unauthorized) reResolveClient()
                 // On cancel, withCredentialRetry rethrows the auth error — surface it
                 // calmly (a warning, no reload) rather than as a red failure.
                 val kind = if (e.isAuthFailure) GitBannerKind.WARNING else GitBannerKind.ERROR

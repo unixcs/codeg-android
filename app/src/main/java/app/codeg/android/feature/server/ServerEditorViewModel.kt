@@ -85,7 +85,18 @@ class ServerEditorViewModel @Inject constructor(
                 visible = savedVisible,
                 includeInAll = savedIncludeInAll,
             )
-            repository.save(profile, token.trim())
+            // 批v200 (R4 F1): Keystore writes (vendor-ROM key gen failures) and
+            // DataStore IOExceptions both throw out of repository.save — the
+            // bare launch used to crash the process mid-save. Surface it in the
+            // test banner instead (the screen already renders Failure) and stay
+            // on the editor, same shape as ConfigSyncViewModel's import path.
+            try {
+                repository.save(profile, token.trim())
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                test = TestState.Failure(e.displayMessage())
+                return@launch
+            }
             if (editingId == null) repository.select(id)
             onDone()
         }
