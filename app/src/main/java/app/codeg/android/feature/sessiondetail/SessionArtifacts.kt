@@ -171,7 +171,7 @@ object SessionArtifacts {
      * plus the title remainder (a path candidate for Write/Edit titles); null
      * when nothing maps to a write/edit/patch tool.
      */
-    private fun resolveIdentity(name: String, meta: JsonObject?): Pair<String, String?> {
+    private fun resolveIdentity(name: String, meta: JsonObject?): Pair<String, String?>? {
         var titlePath: String? = null
         val idx = name.indexOf(": ")
         if (idx > 0) {
@@ -193,9 +193,7 @@ object SessionArtifacts {
             val prefix = canonical(name.substring(0, idx).trim())
             if (prefix in writeNames || prefix in editNames || prefix in patchNames) return prefix to titlePath
         }
-        // Pair is invariant: `null to null` infers Pair<Nothing?, Nothing?> and
-        // will not assign to Pair<String, String?> — construct with explicit types.
-        return Pair<String, String?>(null, null)
+        return null
     }
 
     /** Loose-but-safe path shape for a title remainder / mined path: one token,
