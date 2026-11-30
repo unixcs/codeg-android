@@ -97,6 +97,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -1299,8 +1300,17 @@ fun DispatchForm(
             confirmButton = {
                 TextButton(onClick = {
                     val date = pickedDate ?: return@TextButton
-                    scheduleMillis = date.atTime(LocalTime.of(state.hour, state.minute))
-                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    // R8 🟡2: ofLocal, not atZone — a wall-clock time picked inside
+                    // a DST spring-forward GAP does not exist in the zone; atZone
+                    // shifted it a gap-length early, silently firing at a different
+                    // time than picked. ofLocal resolves the gap with the pre-
+                    // transition offset (wall time honored, earliest valid instant).
+                    // CN has no DST; this only bites users abroad.
+                    scheduleMillis = ZonedDateTime.ofLocal(
+                        date.atTime(LocalTime.of(state.hour, state.minute)),
+                        ZoneId.systemDefault(),
+                        null,
+                    ).toInstant().toEpochMilli()
                     showTimePicker = false
                 }) { Text(stringResource(android.R.string.ok)) }
             },
