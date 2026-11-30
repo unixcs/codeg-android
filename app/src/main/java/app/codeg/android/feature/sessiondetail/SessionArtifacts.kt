@@ -193,7 +193,9 @@ object SessionArtifacts {
             val prefix = canonical(name.substring(0, idx).trim())
             if (prefix in writeNames || prefix in editNames || prefix in patchNames) return prefix to titlePath
         }
-        return null to null
+        // Pair is invariant: `null to null` infers Pair<Nothing?, Nothing?> and
+        // will not assign to Pair<String, String?> — construct with explicit types.
+        return Pair<String, String?>(null, null)
     }
 
     /** Loose-but-safe path shape for a title remainder / mined path: one token,
