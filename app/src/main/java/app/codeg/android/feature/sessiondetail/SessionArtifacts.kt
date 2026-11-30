@@ -90,7 +90,7 @@ object SessionArtifacts {
                                 dirTail = if (path.contains('/')) path.substringBeforeLast('/').substringAfterLast('/') else "",
                                 ext = path.substringAfterLast('.', "").lowercase(),
                                 toolLabel = call.label,
-                                op = call.op,
+                                op = op,
                                 isDocLike = path.substringAfterLast('.', "").lowercase() in docExts,
                                 lastSeen = seen,
                             )
