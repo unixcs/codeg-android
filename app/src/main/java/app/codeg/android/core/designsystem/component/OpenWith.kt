@@ -22,20 +22,7 @@ suspend fun openWithWorkspaceFile(
     path: String,
     fileName: String = path.substringAfterLast('/'),
 ) {
-    val file = withContext(Dispatchers.IO) {
-        val cachedRoot = File(context.cacheDir, "open_with").apply { mkdirs() }
-        pruneOldOpenWithDirs(cachedRoot)
-        // A unique directory keeps repeated opens from overwriting a file that
-        // a player may still be reading after the chooser closes.
-        val dir = File(cachedRoot, UUID.randomUUID().toString()).apply { mkdirs() }
-        val target = File(dir, safeShareFileName(fileName).ifEmpty { "file" })
-        target.outputStream().buffered().use { output ->
-            client.downloadWorkspace(rootPath, path, isDir = false) { chunk ->
-                output.write(chunk)
-            }
-        }
-        target
-    }
+    val file = downloadWorkspaceToCache(context, client, rootPath, path, fileName, cacheDirName = "open_with")
     val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
     val intent = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, resolveOpenWithMime(fileName))
@@ -55,7 +42,34 @@ suspend fun openWithWorkspaceFile(
     }
 }
 
-private fun pruneOldOpenWithDirs(root: File) {
+/**
+ * Stream a workspace file into a named cache subdirectory and return the local
+ * File (批v201: shared by open-with, the binary-doc share path, and the in-app
+ * PDF preview — all three need bytes, not the text-only preview RPC). A unique
+ * subdirectory keeps repeated opens from clobbering a file another consumer is
+ * still reading; entries older than 24h are pruned on every download.
+ */
+suspend fun downloadWorkspaceToCache(
+    context: Context,
+    client: CodegClient,
+    rootPath: String,
+    path: String,
+    fileName: String = path.substringAfterLast('/'),
+    cacheDirName: String = "open_with",
+): File = withContext(Dispatchers.IO) {
+    val cachedRoot = File(context.cacheDir, cacheDirName).apply { mkdirs() }
+    pruneOldCacheDirs(cachedRoot)
+    val dir = File(cachedRoot, UUID.randomUUID().toString()).apply { mkdirs() }
+    val target = File(dir, safeShareFileName(fileName).ifEmpty { "file" })
+    target.outputStream().buffered().use { output ->
+        client.downloadWorkspace(rootPath, path, isDir = false) { chunk ->
+            output.write(chunk)
+        }
+    }
+    target
+}
+
+private fun pruneOldCacheDirs(root: File) {
     val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
     root.listFiles()
         ?.filter { it.isDirectory && it.lastModified() < cutoff }
@@ -77,6 +91,13 @@ fun resolveOpenWithMime(name: String): String {
         "webp" -> "image/webp"
         "svg" -> "image/svg+xml"
         "pdf" -> "application/pdf"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xls" -> "application/vnd.ms-excel"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "rtf" -> "application/rtf"
         "zip" -> "application/zip"
         "mp4" -> "video/mp4"
         "m4v" -> "video/x-m4v"
@@ -141,4 +162,16 @@ fun isOpenWithMediaType(name: String): Boolean {
     val extension = name.substringAfterLast('.', "").lowercase()
     return extension in setOf("mp4", "m4v", "mov", "avi", "mkv", "webm", "3gp", "wmv") ||
         extension in setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "wma", "amr", "mid", "midi")
+}
+
+/**
+ * 批v201: extensions the app can fetch and hand to another app via ACTION_VIEW —
+ * media (as before) plus the document family that the text preview renders as
+ * garbage (PDF renders in-app first; doc/xls/ppt have no in-app renderer, so a
+ * tap lands in the preview's 用其他应用打开 escape hatch).
+ */
+fun isOpenWithOpenableExt(name: String): Boolean {
+    val extension = name.substringAfterLast('.', "").lowercase()
+    return isOpenWithMediaType(name) ||
+        extension in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf")
 }

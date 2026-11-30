@@ -22,7 +22,9 @@ import app.codeg.android.core.datastore.IdeaEntry
 import app.codeg.android.core.datastore.IdeaStore
 import app.codeg.android.core.datastore.SessionProject
 import app.codeg.android.core.datastore.SessionRef
+import app.codeg.android.core.designsystem.component.downloadWorkspaceToCache
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
+import app.codeg.android.core.designsystem.component.isOpenWithOpenableExt
 import app.codeg.android.core.designsystem.component.openWithWorkspaceFile
 import app.codeg.android.core.designsystem.component.resolveWorkspaceOpenTarget
 import app.codeg.android.core.datastore.SelectorPrefs
@@ -3758,6 +3760,41 @@ class SessionDetailViewModel @Inject constructor(
             return
         }
         val (readRoot, rel) = rooted
+        // 批v201: PDFs cannot ride the text preview RPC — stream the bytes into
+        // cache and let the dialog render them with PdfRenderer. The dialog opens
+        // immediately (pdfFile null = loading) and fills in when the download lands.
+        if (docPreviewKindOf(rel) == DocPreviewKind.PDF) {
+            _ui.update {
+                it.copy(
+                    docPreview = DocPreviewState(
+                        title = rel,
+                        kind = DocPreviewKind.PDF,
+                        content = "",
+                        path = path,
+                    ),
+                )
+            }
+            viewModelScope.launch {
+                val download = runCatching {
+                    downloadWorkspaceToCache(appContext, c, readRoot, rel, rel.substringAfterLast('/'), cacheDirName = "pdf_preview")
+                }
+                val file = download.getOrNull()
+                if (file == null || file.length() == 0L) {
+                    showNotice(download.exceptionOrNull()?.displayMessage() ?: appContext.getString(R.string.files_read_failed))
+                    return@launch
+                }
+                // The dialog may have been dismissed (or another doc opened) meanwhile.
+                _ui.update { state ->
+                    val opened = state.docPreview
+                    if (opened != null && opened.path == path && opened.kind == DocPreviewKind.PDF) {
+                        state.copy(docPreview = opened.copy(pdfFile = file.absolutePath))
+                    } else {
+                        state
+                    }
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             val result = runCatching { c.readFilePreview(readRoot, rel) }
             val preview = result.getOrNull()
@@ -3771,6 +3808,7 @@ class SessionDetailViewModel @Inject constructor(
                         title = rel,
                         kind = docPreviewKindOf(rel),
                         content = preview.content,
+                        path = path,
                     ),
                 )
             }
@@ -3783,6 +3821,8 @@ class SessionDetailViewModel @Inject constructor(
      * Session-produced binary media cannot render in the text/image preview.
      * Fetch it through the workspace base64 RPC and hand it to Android's
      * open-with card so installed players and readers own playback.
+     * 批v201: the gate widens to the document family (pdf/doc/xls/ppt/rtf) —
+     * same escape hatch, different file type.
      */
     fun openPathExternally(path: String) {
         val activeClient = client ?: return
@@ -3792,10 +3832,75 @@ class SessionDetailViewModel @Inject constructor(
             return
         }
         val name = path.substringAfterLast('/')
-        if (!isOpenWithMediaType(name)) {
+        if (!isOpenWithMediaType(name) && !isOpenWithOpenableExt(name)) {
             openPathPreview(path)
             return
         }
+        openExternally(activeClient, root, path, name)
+    }
+
+    /**
+     * 批v201: the preview dialog's 用其他应用打开 — same plumbing as
+     * [openPathExternally] but without the extension gate (the dialog only
+     * offers the action for kinds it cannot render itself).
+     */
+    fun openDocPreviewExternally(path: String?) {
+        val activeClient = client ?: return
+        val root = folder?.path ?: _ui.value.folderPath
+        if (path.isNullOrBlank() || root.isNullOrBlank()) {
+            showNotice(appContext.getString(R.string.session_info_unavailable))
+            return
+        }
+        openExternally(activeClient, root, path, path.substringAfterLast('/'))
+    }
+
+    /**
+     * 批v201: share a binary document (PDF/DOC/…) as a real file — the old
+     * share-as-file path wrote the TEXT preview content, which for binary kinds
+     * was garbage. Streams the actual bytes through [downloadWorkspaceToCache]
+     * and sends an EXTRA_STREAM chooser (ClipData-mirrored, same as text share).
+     */
+    fun shareDocPreviewFile(path: String?) {
+        val activeClient = client ?: return
+        val root = folder?.path ?: _ui.value.folderPath
+        if (path.isNullOrBlank() || root.isNullOrBlank()) {
+            showNotice(appContext.getString(R.string.session_info_unavailable))
+            return
+        }
+        val target = resolveWorkspaceOpenTarget(root, path)
+        if (target == null) {
+            showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
+            return
+        }
+        val name = path.substringAfterLast('/')
+        viewModelScope.launch {
+            val outcome = runCatching {
+                val file = downloadWorkspaceToCache(appContext, activeClient, target.rootPath, target.relativePath, name, cacheDirName = "shared")
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    appContext,
+                    appContext.packageName + ".fileprovider",
+                    file,
+                )
+                val intent = android.content.Intent(android.content.Intent.ACTION_SEND)
+                    .setType(app.codeg.android.core.designsystem.component.resolveShareFileMime(name))
+                    .putExtra(android.content.Intent.EXTRA_SUBJECT, name)
+                    .putExtra(android.content.Intent.EXTRA_TITLE, name)
+                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    .apply { clipData = android.content.ClipData.newRawUri(name, uri) }
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val chooser = android.content.Intent.createChooser(intent, null).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { appContext.startActivity(chooser) }.isSuccess
+            }
+            if (outcome.getOrNull() != true) {
+                showNotice(appContext.getString(R.string.doc_preview_share_failed))
+            }
+        }
+    }
+
+    private fun openExternally(activeClient: CodegClient, root: String, path: String, name: String) {
         val target = resolveWorkspaceOpenTarget(root, path)
         if (target == null) {
             showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
@@ -4207,20 +4312,30 @@ data class DocPreviewState(
     val title: String,
     val kind: DocPreviewKind,
     val content: String,
+    /** 批v201: the absolute workspace path the preview was opened from — powers
+     *  the 用其他应用打开 / binary-share actions for kinds the app can't render. */
+    val path: String? = null,
+    /** 批v201: local cache file for PDF previews (bytes streamed to cache first;
+     *  null while the download is still running or when it failed). */
+    val pdfFile: String? = null,
 )
 
 /** How the preview dialog should render the content. Mirrors FolderFilesView's PreviewKind (text subset). */
-enum class DocPreviewKind { TEXT, MARKDOWN, HTML, OTHER }
+enum class DocPreviewKind { TEXT, MARKDOWN, HTML, PDF, OTHER }
 
 /**
  * Map a file name to the preview rendering (pure; mirrors FolderFilesView's
  * `previewKindOf` text subset). Extracted so the session preview and tests share it.
+ * 批v201: PDF gets its own kind — bytes are streamed to cache and rendered with
+ * the platform [android.graphics.pdf.PdfRenderer] instead of the old garbage
+ * monospace dump.
  */
 fun docPreviewKindOf(name: String): DocPreviewKind {
     val ext = name.substringAfterLast('.', "").lowercase()
     return when (ext) {
         "md", "markdown" -> DocPreviewKind.MARKDOWN
         "html", "htm" -> DocPreviewKind.HTML
+        "pdf" -> DocPreviewKind.PDF
         "", "txt", "json", "xml", "yml", "yaml", "toml", "ini", "conf", "sh", "bash", "py", "rs", "kt", "java", "js", "ts", "css", "c", "h", "cpp", "go", "rb", "php", "sql", "log", "env", "csv", "properties" -> DocPreviewKind.TEXT
         else -> DocPreviewKind.OTHER
     }

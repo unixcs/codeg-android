@@ -1283,6 +1283,12 @@
     <string name="doc_preview_share_as_file">分享为文件</string>
     <string name="doc_preview_share_failed">没有可用的分享目标，请重试。</string>
     <string name="doc_preview_share_text_too_long">文档过长，已自动改为以文件方式分享。</string>
+    <string name="doc_preview_unsupported_title">此格式暂不支持内置预览。</string>
+    <string name="doc_preview_open_with">用其他应用打开</string>
+    <string name="doc_preview_open_failed">打开失败。</string>
+    <string name="doc_preview_pdf_loading">PDF 加载中…</string>
+    <string name="doc_preview_pdf_page_limit">仅预览前 %1$d 页。</string>
+    <string name="doc_preview_pdf_render_failed">此 PDF 无法渲染。</string>
     <string name="selection_menu_copy">复制</string>
     <string name="selection_menu_select_all">全选</string>
     <string name="selection_menu_share_selection">分享所选</string>

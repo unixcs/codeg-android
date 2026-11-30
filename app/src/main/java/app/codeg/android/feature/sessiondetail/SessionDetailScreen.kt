@@ -867,6 +867,11 @@ fun SessionDetailScreen(
             onDismiss = viewModel::dismissDocPreview,
             shareMode = docShareMode,
             onShareModePicked = viewModel::setDocShareMode,
+            // 批v201 (Bug B): binary kinds get real escape hatches — open-with
+            // streams the workspace file to cache and hands it to Android; share
+            // sends the actual bytes (the text preview content is garbage for PDF/DOC).
+            onOpenExternally = { viewModel.openDocPreviewExternally(preview.path) },
+            onShareFile = { viewModel.shareDocPreviewFile(preview.path) },
         )
     }
     if (showFullscreenEditor) FullscreenTextEditorDialog(

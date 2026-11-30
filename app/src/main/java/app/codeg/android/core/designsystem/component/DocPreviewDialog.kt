@@ -10,18 +10,24 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Toc
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,19 +39,24 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,6 +110,13 @@ fun DocPreviewDialog(
     onDismiss: () -> Unit,
     shareMode: String? = null,
     onShareModePicked: (String) -> Unit = {},
+    /** 批v201: 用其他应用打开 for kinds the app can't render (OTHER; PDF when
+     *  its bytes failed to load). Null hides the action. */
+    onOpenExternally: (() -> Unit)? = null,
+    /** 批v201: share a BINARY doc as a real file (streamed from the workspace) —
+     *  replaces the text/file picker for PDF/OTHER, whose content string is
+     *  meaningless bytes. Null hides the header share for those kinds. */
+    onShareFile: (() -> Unit)? = null,
 ) {
     val colors = CodegTheme.colors
     val context = LocalContext.current
@@ -156,74 +174,106 @@ fun DocPreviewDialog(
                                 Icon(Icons.Rounded.Toc, contentDescription = stringResource(R.string.doc_preview_outline), tint = colors.textSecondary)
                             }
                         }
-                        DocShareButton(
-                            fileName = state.title,
-                            content = state.content,
-                            savedMode = shareMode,
-                            onModePicked = onShareModePicked,
-                        )
+                        // 批v201: binary kinds share the REAL file (text share of
+                        // raw bytes is garbage); renderable kinds keep the
+                        // 文本/文件 format picker.
+                        if (state.kind == DocPreviewKind.PDF || state.kind == DocPreviewKind.OTHER) {
+                            if (onShareFile != null) {
+                                IconButton(onClick = onShareFile) {
+                                    Icon(
+                                        Icons.Rounded.Share,
+                                        contentDescription = stringResource(R.string.doc_preview_share),
+                                        tint = colors.textSecondary,
+                                    )
+                                }
+                            }
+                        } else {
+                            DocShareButton(
+                                fileName = state.title,
+                                content = state.content,
+                                savedMode = shareMode,
+                                onModePicked = onShareModePicked,
+                            )
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.bg),
                 )
             },
         ) { padding ->
             Box(Modifier.padding(padding)) {
-                CompositionLocalProvider(LocalTextToolbar provides toolbar) {
-                    SelectionContainer(Modifier.fillMaxSize()) {
-                        when (state.kind) {
-                            DocPreviewKind.MARKDOWN -> OutlineAwareMarkdownBody(
-                                content = state.content,
-                                outlineOpen = outlineOpen,
-                                onDismissOutline = { outlineOpen = false },
-                                scrollState = scrollState,
-                            )
+                // 批v201: PDF/OTHER are IMAGE/escape-hatch bodies — no selection
+                // toolbar, no SelectionContainer (selecting garbage bytes was the
+                // bug being fixed).
+                when (state.kind) {
+                    DocPreviewKind.PDF -> PdfPagesPreview(
+                        pdfFile = state.pdfFile,
+                        onOpenExternally = onOpenExternally,
+                    )
 
-                            DocPreviewKind.HTML -> DocHtmlPreview(state.content)
+                    DocPreviewKind.OTHER -> DocUnsupportedPanel(
+                        message = stringResource(R.string.doc_preview_unsupported_title),
+                        onOpenExternally = onOpenExternally,
+                    )
 
-                            else -> Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(scrollState)
-                                    .padding(14.dp),
-                            ) {
-                                TappableMarkdownText(
-                                    raw = state.content,
-                                    style = TextStyle(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp,
-                                        color = colors.textPrimary,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
+                    else -> CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+                        SelectionContainer(Modifier.fillMaxSize()) {
+                            when (state.kind) {
+                                DocPreviewKind.MARKDOWN -> OutlineAwareMarkdownBody(
+                                    content = state.content,
+                                    outlineOpen = outlineOpen,
+                                    onDismissOutline = { outlineOpen = false },
+                                    scrollState = scrollState,
                                 )
+
+                                DocPreviewKind.HTML -> DocHtmlPreview(state.content)
+
+                                else -> Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(scrollState)
+                                        .padding(14.dp),
+                                ) {
+                                    TappableMarkdownText(
+                                        raw = state.content,
+                                        style = TextStyle(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            lineHeight = 18.sp,
+                                            color = colors.textPrimary,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                DocSelectionToolbarHost(
-                    state = toolbarState,
-                    onShareSelection = {
-                        // 拍板 2B: the selection types are Kotlin-internal in
-                        // foundation 1.7, so the public door is the toolbar's
-                        // copy callback — invoke it, read the clipboard back,
-                        // and degrade to the whole doc when it didn't change.
-                        val copy = toolbarState.menu?.onCopy
-                        scope.launch {
-                            val before = clipboard.getText()?.text
-                            copy?.invoke()
-                            val after = clipboard.getText()?.text
-                            val picked = after?.takeIf { it.isNotBlank() && after != before }
-                            val outcome = shareDocument(context, state.title, picked ?: state.content, asFile = false)
-                            showShareOutcome(context, outcome, shareFailedMsg, shareTooLongMsg)
-                        }
-                    },
-                    onShareAll = {
-                        scope.launch {
-                            val outcome = shareDocument(context, state.title, state.content, asFile = false)
-                            showShareOutcome(context, outcome, shareFailedMsg, shareTooLongMsg)
-                        }
-                    },
-                )
+                if (state.kind != DocPreviewKind.PDF && state.kind != DocPreviewKind.OTHER) {
+                    DocSelectionToolbarHost(
+                        state = toolbarState,
+                        onShareSelection = {
+                            // 拍板 2B: the selection types are Kotlin-internal in
+                            // foundation 1.7, so the public door is the toolbar's
+                            // copy callback — invoke it, read the clipboard back,
+                            // and degrade to the whole doc when it didn't change.
+                            val copy = toolbarState.menu?.onCopy
+                            scope.launch {
+                                val before = clipboard.getText()?.text
+                                copy?.invoke()
+                                val after = clipboard.getText()?.text
+                                val picked = after?.takeIf { it.isNotBlank() && after != before }
+                                val outcome = shareDocument(context, state.title, picked ?: state.content, asFile = false)
+                                showShareOutcome(context, outcome, shareFailedMsg, shareTooLongMsg)
+                            }
+                        },
+                        onShareAll = {
+                            scope.launch {
+                                val outcome = shareDocument(context, state.title, state.content, asFile = false)
+                                showShareOutcome(context, outcome, shareFailedMsg, shareTooLongMsg)
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -349,6 +399,163 @@ private fun DocHtmlPreview(html: String) {
         },
         modifier = Modifier.fillMaxSize(),
     )
+}
+
+/**
+ * 批v201 (Bug B): in-app PDF preview on the PLATFORM renderer
+ * ([android.graphics.pdf.PdfRenderer]) — zero new dependencies, pages painted
+ * as bitmaps in a lazy column so only visible pages cost memory. The bytes are
+ * streamed to cache by the caller; [pdfFile] null means still downloading.
+ * Render/open failures fall back to the open-with escape hatch.
+ */
+private const val PDF_MAX_PREVIEW_PAGES = 60
+private const val PDF_PAGE_RENDER_WIDTH = 1080
+
+@Composable
+private fun PdfPagesPreview(
+    pdfFile: String?,
+    onOpenExternally: (() -> Unit)?,
+) {
+    val colors = CodegTheme.colors
+    if (pdfFile == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = colors.accent)
+                Text(
+                    stringResource(R.string.doc_preview_pdf_loading),
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        }
+        return
+    }
+    val renderer = remember(pdfFile) {
+        runCatching {
+            val fd = android.os.ParcelFileDescriptor.open(
+                java.io.File(pdfFile),
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+            )
+            android.graphics.pdf.PdfRenderer(fd)
+        }.getOrNull()
+    }
+    DisposableEffect(pdfFile) {
+        onDispose { runCatching { renderer?.close() } }
+    }
+    val shown = renderer?.let { it.pageCount.takeIf { c -> c > 0 }?.let { c -> minOf(c, PDF_MAX_PREVIEW_PAGES) } }
+    if (renderer == null || shown == null) {
+        DocUnsupportedPanel(
+            message = stringResource(R.string.doc_preview_pdf_render_failed),
+            onOpenExternally = onOpenExternally,
+        )
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(shown) { index ->
+            PdfPageImage(
+                renderer = renderer,
+                index = index,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+        if (renderer.pageCount > PDF_MAX_PREVIEW_PAGES) {
+            item {
+                Text(
+                    stringResource(R.string.doc_preview_pdf_page_limit, PDF_MAX_PREVIEW_PAGES),
+                    fontSize = 12.sp,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+    }
+}
+
+/** One rendered page; the placeholder keeps the page's A4-ish aspect while decoding. */
+@Composable
+private fun PdfPageImage(
+    renderer: android.graphics.pdf.PdfRenderer,
+    index: Int,
+    modifier: Modifier = Modifier,
+) {
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = index) {
+        value = runCatching {
+            val page = renderer.openPage(index)
+            try {
+                val width = PDF_PAGE_RENDER_WIDTH
+                val height = (page.height.toFloat() / page.width.toFloat() * width).toInt().coerceAtLeast(1)
+                android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                    bmp.eraseColor(android.graphics.Color.WHITE)
+                    page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                }
+            } finally {
+                page.close()
+            }
+        }.getOrNull()
+    }
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            modifier = modifier,
+        )
+    } else {
+        Box(
+            modifier.aspectRatio(0.707f),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = CodegTheme.colors.accent,
+                strokeWidth = 2.dp,
+            )
+        }
+    }
+}
+
+/** 批v201: the OTHER-kind body — a friendly notice plus the open-with escape
+ *  hatch, replacing the old monospace dump of raw binary bytes. */
+@Composable
+private fun DocUnsupportedPanel(
+    message: String,
+    onOpenExternally: (() -> Unit)?,
+) {
+    val colors = CodegTheme.colors
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                message,
+                fontSize = 14.sp,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+            if (onOpenExternally != null) {
+                Button(
+                    onClick = onOpenExternally,
+                    modifier = Modifier.padding(top = 16.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.doc_preview_open_with),
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 private const val SHARE_TEXT_LIMIT = 100_000

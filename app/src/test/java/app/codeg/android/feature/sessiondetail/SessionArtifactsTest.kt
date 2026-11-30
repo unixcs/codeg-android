@@ -181,6 +181,102 @@ class SessionArtifactsTest {
         )
         assertTrue(SessionArtifacts.derive(turns, workingDir = null).isEmpty())
     }
+
+    // ---- 批v201: real-world transcript shapes that defeated naive matching ----
+
+    /** zcode/ACP: tool_name is the human TITLE; the clean identity lives in
+     *  meta.claudeCode.toolName, and the title remainder is the path. */
+    @Test
+    fun `zcode title-name write with meta recovers identity and path`() {
+        val big = """{"content":"${"x".repeat(8000)}","file_path":"/tmp/big.md"}"""
+        val turns = listOf(
+            turn(
+                listOf(
+                    ContentBlock.ToolUse(
+                        id = "1",
+                        name = "Write: /tmp/big.md",
+                        inputPreview = big.take(4003), // server-truncated, path key cut off
+                        meta = kotlinx.serialization.json.buildJsonObject {
+                            put("claudeCode", kotlinx.serialization.json.buildJsonObject {
+                                put("toolName", kotlinx.serialization.json.JsonPrimitive("Write"))
+                            })
+                        },
+                    ),
+                ),
+            ),
+            turn(listOf(result("1"))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/tmp/big.md"), arts.map { it.path })
+        assertEquals(ArtifactOp.ADDED, arts[0].op)
+        assertEquals("Write", arts[0].toolLabel)
+        assertTrue(arts[0].isDocLike)
+    }
+
+    /** zcode Edit title without meta: identity + path both come from the title. */
+    @Test
+    fun `zcode title-name edit without meta still resolves`() {
+        val turns = listOf(
+            turn(listOf(use("1", "Edit: /w/inject.py", """{"file_path":"/w/inject.py","old_string":"a"}"""))),
+            turn(listOf(result("1"))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/w/inject.py"), arts.map { it.path })
+        assertEquals(ArtifactOp.MODIFIED, arts[0].op)
+    }
+
+    /** pi: clean name, no meta, content-first JSON truncated before "path" →
+     *  the result output ("Successfully wrote to …") is the last path source. */
+    @Test
+    fun `pi truncated write mines the path from the result output`() {
+        val big = """{"content":"${"字".repeat(4000)}","path":"/mnt/Projects/929/报告.md"}"""
+        val turns = listOf(
+            turn(listOf(use("1", "write", big.take(4003)))),
+            turn(listOf(ContentBlock.ToolResult(id = "1", outputPreview = "Successfully wrote to /mnt/Projects/929/报告.md", isError = false))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/mnt/Projects/929/报告.md"), arts.map { it.path })
+        assertEquals(ArtifactOp.ADDED, arts[0].op)
+    }
+
+    /** Claude Code Edit result format mined when the input JSON is unusable. */
+    @Test
+    fun `str_replace result format is mined for the path`() {
+        val turns = listOf(
+            // Truncated mid old_string: JSON unparseable, no path key survives.
+            turn(listOf(use("1", "str_replace", "{\"old_string\":\"" + "x".repeat(9000)))),
+            turn(listOf(ContentBlock.ToolResult(id = "1", outputPreview = "The file /w/b.py has been updated successfully.", isError = false))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/w/b.py"), arts.map { it.path })
+        assertEquals(ArtifactOp.MODIFIED, arts[0].op)
+    }
+
+    /** TodoWrite titles (and other non-write tools) stay ignored even with a
+     *  meta stamp present. */
+    @Test
+    fun `todowrite title is not an artifact`() {
+        val turns = listOf(
+            turn(
+                listOf(
+                    use("1", """TodoWrite: {"todos":[]}""", """{"todos":[]}"""),
+                    result("1"),
+                ),
+            ),
+        )
+        assertTrue(SessionArtifacts.derive(turns, workingDir = null).isEmpty())
+    }
+
+    /** Relative title paths resolve against the session working dir. */
+    @Test
+    fun `relative title path resolves against working dir`() {
+        val turns = listOf(
+            turn(listOf(use("1", "Write: out/notes.md", "not-json{"))),
+            turn(listOf(result("1"))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = "/w/proj")
+        assertEquals(listOf("/w/proj/out/notes.md"), arts.map { it.path })
+    }
 }
 
 private fun jsonStr(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
