@@ -4,6 +4,7 @@ import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * A parsed `codeg://` deep link. Mirrors the iOS `Route.from(url:)` cases:
@@ -39,22 +40,32 @@ sealed interface DeepLinkRoute {
 }
 
 /**
- * Process-wide holder for the latest incoming deep link. [MainActivity] dispatches
+ * Process-wide holder for the incoming deep links. [MainActivity] dispatches
  * parsed routes here from `onCreate`/`onNewIntent`; the navigation shell collects
  * [pending] and calls [consume] once it has navigated. A [StateFlow] (not a
  * replay-less SharedFlow) so a link dispatched in `onCreate` — before the shell's
  * collector subscribes — is still seen.
+ *
+ * R12: a FIFO QUEUE, not a single slot. Two notification taps land within the
+ * shell's navigation window far more often than it seems (shade rows for two
+ * different sessions), and the old single slot silently DROPPED the first
+ * link — [consume]'s compareAndSet skipped it after the second dispatch had
+ * overwritten the slot. The shell keys its effect on the HEAD, so a link that
+ * arrives mid-navigation just queues; it is handled the moment the head is
+ * consumed.
  */
 object DeepLinkBus {
-    private val _pending = MutableStateFlow<DeepLinkRoute?>(null)
-    val pending: StateFlow<DeepLinkRoute?> = _pending.asStateFlow()
+    private val _pending = MutableStateFlow<List<DeepLinkRoute>>(emptyList())
+    val pending: StateFlow<List<DeepLinkRoute>> = _pending.asStateFlow()
 
     fun dispatch(uri: Uri?) {
-        DeepLinkRoute.parse(uri)?.let { _pending.value = it }
+        DeepLinkRoute.parse(uri)?.let { route -> _pending.update { it + route } }
     }
 
-    /** Clear [route] if it's still the pending one (called after navigation). */
+    /** Pop [route] off the head once it has been navigated (only the head the
+     *  shell actually handled is removed; duplicate links queue as separate
+     *  heads so each tap still navigates). */
     fun consume(route: DeepLinkRoute) {
-        _pending.compareAndSet(route, null)
+        _pending.update { list -> list.filterIndexed { i, r -> !(i == 0 && r == route) } }
     }
 }

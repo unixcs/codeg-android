@@ -441,7 +441,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // Single-flight for the aggregate row tap (leave All → select device → push the
     // conversation). Double-taps would otherwise stack two detail pages resolved
     // against whichever selection landed last.
-    var handoffInFlight by remember { mutableStateOf(false) }
+    // R11 #6 / R12 #4: saveable — a rotation landing mid-handoff used to reset
+    // the single-flight gate, letting a second handoff start against the first
+    // one's still-unlanded DataStore write.
+    var handoffInFlight by rememberSaveable { mutableStateOf(false) }
 
     // Single-flight "select the owning device, then open something on it" (v134).
     // The selection write suspends, so while it runs the user can switch devices or
@@ -865,7 +868,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     } else Modifier
 
     // Handle incoming codeg:// deep links.
-    val pendingLink by app.codeg.android.core.common.DeepLinkBus.pending.collectAsStateWithLifecycle()
+    // R12: the bus is a FIFO queue now — key the effect on the HEAD so a link
+    // tapped while one is still navigating queues instead of overwriting it.
+    val pendingLinks by app.codeg.android.core.common.DeepLinkBus.pending.collectAsStateWithLifecycle()
+    val pendingLink = pendingLinks.firstOrNull()
     androidx.compose.runtime.LaunchedEffect(pendingLink) {
         val route = pendingLink ?: return@LaunchedEffect
         fun toTab(it: HomeTab) = jumpToTab(it)
@@ -1251,9 +1257,14 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
             // same channel the workbench's manual refresh uses, no new bus.
             "refreshActivity" -> appViewModel.refreshActivityAll()
             "ballSettings" -> {
-                // 批v160: a cross-jump like the others — Back returns to the tab
-                // the ball was floating over (the FLOATING_BALL leaf still opens).
-                jumpToTab(HomeTab.SETTINGS)
+                // 批v160: a cross-jump like the others. R11 #3: record NO return
+                // tab and clear any stale one — the FLOATING_BALL leaf opening on
+                // top must get the FIRST Back (its own handler closes it); a
+                // recorded return made the shell-level BackHandler (registered
+                // after the NavHost, so it wins) intercept Back #1 and yank the
+                // user back to the origin tab with the leaf still open. Back now
+                // closes the leaf, then pops to wherever the stack came from.
+                freeTab(HomeTab.SETTINGS)
                 FloatingBallSettingsBus.open()
             }
             // 批v171: cycle the session row's swipe binding without a settings trip —
@@ -1622,7 +1633,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                         // 批v163（舰队 M3）：今日用量卡 → 设置页用量 leaf（一次性总线）。
                         onOpenUsage = {
                             app.codeg.android.feature.usage.UsageOpenBus.request()
-                            jumpToTab(HomeTab.SETTINGS)
+                            // R11 #3: same leaf-Back rule as ballSettings — the usage
+                            // leaf gets Back #1 (closes it), no recorded return to
+                            // let the shell handler steal it.
+                            freeTab(HomeTab.SETTINGS)
                             // M3 审查 H1: the usage page reads the task board's scope
                             // flow (tasksAll) while this card counts the workbench's
                             // (activityAll) — mirror the tapped scope or the landing

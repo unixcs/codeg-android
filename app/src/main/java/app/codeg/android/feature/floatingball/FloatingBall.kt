@@ -146,13 +146,24 @@ fun FloatingBallHost(
     // Restore the persisted position once the container size is known. The ratio
     // form survives resolution / device changes; clamping keeps it on screen even
     // if the persisted pair came from a different aspect ratio.
+    // R11 #9: an ALREADY-restored ball re-clamps against the new size too — a
+    // fold posture change / split-screen resize can SHRINK the container under
+    // it, leaving the ball off-screen or pinned to a stale edge until the next
+    // drag. Identity clamps write the same value back (snapshot state skips
+    // equal writes), so an in-bounds ball is untouched and no loop starts.
     LaunchedEffect(posRatio, containerSize) {
-        if (pos == null && containerSize != IntSize.Zero && posRatio != null) {
+        if (containerSize == IntSize.Zero || posRatio == null) return@LaunchedEffect
+        val maxX = (containerSize.width - 1).coerceAtLeast(0)
+        val maxY = (containerSize.height - 1).coerceAtLeast(0)
+        val current = pos
+        if (current == null) {
             val (fx, fy) = posRatio
             pos = IntOffset(
-                (fx * containerSize.width).roundToInt().coerceIn(0, (containerSize.width - 1).coerceAtLeast(0)),
-                (fy * containerSize.height).roundToInt().coerceIn(0, (containerSize.height - 1).coerceAtLeast(0)),
+                (fx * containerSize.width).roundToInt().coerceIn(0, maxX),
+                (fy * containerSize.height).roundToInt().coerceIn(0, maxY),
             )
+        } else {
+            pos = IntOffset(current.x.coerceIn(0, maxX), current.y.coerceIn(0, maxY))
         }
     }
 
