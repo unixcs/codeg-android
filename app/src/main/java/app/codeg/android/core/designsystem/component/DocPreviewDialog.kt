@@ -3,6 +3,7 @@ package app.codeg.android.core.designsystem.component
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import android.content.ClipData
 import android.content.Context

@@ -613,7 +613,7 @@ private fun querySize(resolver: android.content.ContentResolver, uri: android.ne
  *  survives the composition swap; entries drop in a finally so a failed or
  *  cancelled open can be retried, and the download runs on an app-level scope so
  *  it finishes (and opens its chooser) instead of dying with the old composition. */
-private val mediaOpenInFlight = java.util.Collections.newKeySet<String>()
+private val mediaOpenInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 private val mediaOpenScope = kotlinx.coroutines.CoroutineScope(
     kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate,
 )

@@ -2262,7 +2262,7 @@ class SessionDetailViewModel @Inject constructor(
                     _ui.update { it.copy(delegationGate = true) }
                     return@launch
                 }
-                when (sendQueued(c, id, head.text)) {
+                when (sendQueued(c, id, head.text, headMessageId)) {
                     SendOutcome.SENT -> {
                         removeQueued(head.id)
                         return@launch
@@ -3980,21 +3980,6 @@ class SessionDetailViewModel @Inject constructor(
             return
         }
         openExternally(activeClient, root, path, name)
-    }
-
-    /**
-     * 批v201: the preview dialog's 用其他应用打开 — same plumbing as
-     * [openPathExternally] but without the extension gate (the dialog only
-     * offers the action for kinds it cannot render itself).
-     */
-    fun openDocPreviewExternally(path: String?) {
-        val activeClient = client ?: return
-        val root = folder?.path ?: _ui.value.folderPath
-        if (path.isNullOrBlank() || root.isNullOrBlank()) {
-            showNotice(appContext.getString(R.string.session_info_unavailable))
-            return
-        }
-        openExternally(activeClient, root, path, path.substringAfterLast('/'))
     }
 
     /**
