@@ -192,6 +192,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -752,13 +753,22 @@ class CodegClient(
                     throw ApiError.Server(status, parsed?.code, parsed?.message ?: "Download failed ($status)")
                 }
                 val channel = response.bodyAsChannel()
+                // 批v201 (R16 🟠2): a silent mid-stream cutoff used to hand a
+                // truncated file to the external player/reader as if complete.
+                // Content-Length is present on these responses — verify the count.
+                val expected = response.contentLength()?.takeIf { it > 0 }
+                var written = 0L
                 val buffer = ByteArray(64 * 1024)
                 while (!channel.isClosedForRead) {
                     val packet = channel.readRemaining(buffer.size.toLong())
                     while (!packet.isEmpty) {
                         val bytes = packet.readBytes()
+                        written += bytes.size
                         sink(bytes)
                     }
+                }
+                if (expected != null && written != expected) {
+                    throw ApiError.Transport("Download truncated ($written of $expected bytes)")
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {

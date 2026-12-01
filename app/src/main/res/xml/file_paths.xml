@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- FileProvider paths: cache subdirectories only (shared = document-preview
      share, batch v123; open_with = system open-with card, batch v125; camera =
-     camera-capture handoff, batch v178) — never general cache or file storage. -->
+     camera-capture handoff, batch v178; pdf_preview = in-app PDF bytes, batch
+     v201 — pre-declared so a future getUriForFile on it can't crash) — never
+     general cache or file storage. -->
 <paths>
     <cache-path
         name="shared"
@@ -12,4 +14,7 @@
     <cache-path
         name="camera"
         path="camera/" />
+    <cache-path
+        name="pdf_preview"
+        path="pdf_preview/" />
 </paths>

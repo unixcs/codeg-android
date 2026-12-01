@@ -1156,6 +1156,8 @@
     <string name="file_attach_reason_too_large">%1$s 超过 20 MB 单文件上限</string>
     <string name="image_attach_done">已添加 %1$d 张图片，跳过 %2$d 张（过大或超限）</string>
     <string name="send_prompt_too_large">图片总体积超过单条消息上限，请先移除部分图片再发送</string>
+    <string name="send_no_client">连接不可用——请重新进入该会话后再试</string>
+    <string name="file_attach_dropped_folder">已移除 %1$d 个暂存附件——它们上传在上一个工作目录，新目录访问不到</string>
     <string name="file_attach_inline">内联内容</string>
     <string name="insert_quick_messages">快捷消息</string>
     <string name="insert_experts">专家</string>
@@ -1289,6 +1291,7 @@
     <string name="doc_preview_pdf_loading">PDF 加载中…</string>
     <string name="doc_preview_pdf_page_limit">仅预览前 %1$d 页。</string>
     <string name="doc_preview_pdf_render_failed">此 PDF 无法渲染。</string>
+    <string name="doc_preview_pdf_page_failed">此页无法渲染。</string>
     <string name="selection_menu_copy">复制</string>
     <string name="selection_menu_select_all">全选</string>
     <string name="selection_menu_share_selection">分享所选</string>

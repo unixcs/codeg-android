@@ -607,6 +607,17 @@ private fun querySize(resolver: android.content.ContentResolver, uri: android.ne
         }
     }.getOrNull()
 
+/** 批v201 (R16 🟠1): the media preview's auto-open effect re-runs on rotation /
+ *  process recreation — a full re-download of a (possibly hundreds-of-MB) file
+ *  plus a second chooser stacked on the first. The guard is process-level so it
+ *  survives the composition swap; entries drop in a finally so a failed or
+ *  cancelled open can be retried, and the download runs on an app-level scope so
+ *  it finishes (and opens its chooser) instead of dying with the old composition. */
+private val mediaOpenInFlight = java.util.Collections.newKeySet<String>()
+private val mediaOpenScope = kotlinx.coroutines.CoroutineScope(
+    kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate,
+)
+
 /** Run [block] on IO, then refresh; failures surface via [onError] instead of being swallowed. */
 private fun runFileAction(
     scope: kotlinx.coroutines.CoroutineScope,
@@ -1049,17 +1060,23 @@ private fun FilePreview(
             openWithError = outsideMsg
             return@LaunchedEffect
         }
-        scope.launch {
-            openWithError = runCatching {
-                openWithWorkspaceFile(
-                    context = previewContext,
-                    client = client,
-                    rootPath = pair.first,
-                    path = pair.second,
-                    fileName = absPath.substringAfterLast('/'),
-                )
-                null
-            }.getOrElse { it.message ?: previewContext.getString(app.codeg.android.R.string.files_read_failed) }
+        val key = "${pair.first}:${pair.second}"
+        if (!mediaOpenInFlight.add(key)) return@LaunchedEffect
+        mediaOpenScope.launch {
+            try {
+                openWithError = runCatching {
+                    openWithWorkspaceFile(
+                        context = previewContext,
+                        client = client,
+                        rootPath = pair.first,
+                        path = pair.second,
+                        fileName = absPath.substringAfterLast('/'),
+                    )
+                    null
+                }.getOrElse { it.message ?: previewContext.getString(app.codeg.android.R.string.files_read_failed) }
+            } finally {
+                mediaOpenInFlight.remove(key)
+            }
         }
     }
     var rendered by remember(absPath, kind) { mutableStateOf(kind == PreviewKind.MARKDOWN) }

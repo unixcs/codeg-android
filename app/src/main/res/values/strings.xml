@@ -1177,6 +1177,10 @@
     <string name="file_attach_reason_too_large">%1$s exceeds the 20 MB per-file limit</string>
     <string name="image_attach_done">Added %1$d image(s); %2$d skipped (too large or over the limit)</string>
     <string name="send_prompt_too_large">Attachments exceed the per-message size limit — remove some images and try again</string>
+    <!-- 批v201 (R15): client vanished (device removed / reload raced) — refuse the send at the entry while the composer still holds the text, instead of runSend's silent early-return after the draft was cleared. -->
+    <string name="send_no_client">Connection unavailable — please reload this chat and try again</string>
+    <!-- 批v201 (R16): folder switched mid-draft — staged uploads live in the previous workspace and the new session's agent can't reach them. -->
+    <string name="file_attach_dropped_folder">Removed %1$d staged attachment(s) — they were uploaded to the previous workspace and are not reachable from the new folder</string>
     <string name="file_attach_inline">Inline content</string>
     <string name="insert_quick_messages">Quick Messages</string>
     <string name="insert_experts">Experts</string>
@@ -1303,6 +1307,7 @@
     <string name="doc_preview_pdf_loading">Loading PDF…</string>
     <string name="doc_preview_pdf_page_limit">Only the first %1$d pages are previewed.</string>
     <string name="doc_preview_pdf_render_failed">This PDF couldn\'t be rendered.</string>
+    <string name="doc_preview_pdf_page_failed">This page couldn\'t be rendered.</string>
     <string name="selection_menu_copy">Copy</string>
     <string name="selection_menu_select_all">Select all</string>
     <string name="selection_menu_share_selection">Share selected</string>

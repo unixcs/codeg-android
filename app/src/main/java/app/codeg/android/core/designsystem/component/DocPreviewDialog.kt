@@ -410,6 +410,10 @@ private fun DocHtmlPreview(html: String) {
  */
 private const val PDF_MAX_PREVIEW_PAGES = 60
 private const val PDF_PAGE_RENDER_WIDTH = 1080
+/** 批v201 (R16): PdfRenderer itself errors on a page taller than its internal
+ *  limits; clamp the derived bitmap height so a pathological page (tiny width ×
+ *  huge height) can't allocate gigabytes. */
+private const val PDF_PAGE_MAX_HEIGHT = 10000
 
 @Composable
 private fun PdfPagesPreview(
@@ -440,6 +444,10 @@ private fun PdfPagesPreview(
             android.graphics.pdf.PdfRenderer(fd)
         }.getOrNull()
     }
+    // R16 🟠5: PdfRenderer is not thread-safe — page rendering moves OFF the main
+    // thread but stays serialized through this gate, so concurrent visible pages
+    // can never interleave openPage/render calls.
+    val renderGate = remember(pdfFile) { kotlinx.coroutines.sync.Mutex() }
     DisposableEffect(pdfFile) {
         onDispose { runCatching { renderer?.close() } }
     }
@@ -455,6 +463,7 @@ private fun PdfPagesPreview(
         items(shown) { index ->
             PdfPageImage(
                 renderer = renderer,
+                renderGate = renderGate,
                 index = index,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -474,35 +483,67 @@ private fun PdfPagesPreview(
     }
 }
 
-/** One rendered page; the placeholder keeps the page's A4-ish aspect while decoding. */
+/** One rendered page. Decoding runs on Dispatchers.Default under [renderGate]
+ *  (serial — the renderer is not thread-safe); the placeholder keeps the page's
+ *  A4-ish aspect while decoding, and a failed page shows a "can't render" mark
+ *  instead of spinning forever (R16 🟡6: hostile/degenerate pages used to wedge
+ *  as an eternal spinner). */
+private class PdfPageResult {
+    var bitmap: android.graphics.Bitmap? = null
+    var failed = false
+}
+
 @Composable
 private fun PdfPageImage(
     renderer: android.graphics.pdf.PdfRenderer,
+    renderGate: kotlinx.coroutines.sync.Mutex,
     index: Int,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = index) {
+    val result by produceState<PdfPageResult?>(initialValue = null, key1 = index) {
         value = runCatching {
-            val page = renderer.openPage(index)
-            try {
-                val width = PDF_PAGE_RENDER_WIDTH
-                val height = (page.height.toFloat() / page.width.toFloat() * width).toInt().coerceAtLeast(1)
-                android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
-                    bmp.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+            renderGate.withLock {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val page = renderer.openPage(index)
+                    try {
+                        val width = PDF_PAGE_RENDER_WIDTH
+                        // R16 🟡6: width 0 → Infinity → Int.MAX_VALUE bitmap; a
+                        // receipt-strip page → an absurd allocation. Clamp both.
+                        val height = (page.height.toFloat() / page.width.toFloat() * width)
+                            .toInt().coerceIn(1, PDF_PAGE_MAX_HEIGHT)
+                        android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888).also { bmp ->
+                            bmp.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        }
+                    } finally {
+                        page.close()
+                    }
                 }
-            } finally {
-                page.close()
             }
-        }.getOrNull()
+        }.fold(
+            onSuccess = { PdfPageResult().apply { bitmap = it } },
+            onFailure = { PdfPageResult().apply { failed = true } },
+        )
     }
-    val bmp = bitmap
+    val page = result
+    val bmp = page?.bitmap
     if (bmp != null) {
         Image(
             bitmap = bmp.asImageBitmap(),
             contentDescription = null,
             modifier = modifier,
         )
+    } else if (page?.failed == true) {
+        Box(
+            modifier.aspectRatio(0.707f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                stringResource(R.string.doc_preview_pdf_page_failed),
+                fontSize = 12.sp,
+                color = CodegTheme.colors.textTertiary,
+            )
+        }
     } else {
         Box(
             modifier.aspectRatio(0.707f),
@@ -680,10 +721,12 @@ internal fun resolveShareFileMime(name: String): String =
         if (mime.startsWith("text/")) "application/octet-stream" else mime
     }
 
-/** Keep the cache path inside `shared/`; never let a display name become `..`. */
+/** Keep the cache path inside `shared/`; never let a display name become `..`.
+ *  R16: bidi control chars (U+202A-E, U+2066-9) are stripped too — they survive
+ *  the C0 filter and could visually disguise the name in the share sheet. */
 internal fun safeShareFileName(fileName: String): String {
     val base = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
-        .replace(Regex("[\\u0000-\\u001F/\\\\]"), "_")
+        .replace(Regex("[\\u0000-\\u001F\\u202A-\\u202E\\u2066-\\u2069/\\\\]"), "_")
         .trimEnd('.', ' ')
     if (base.isEmpty() || base == "." || base == "..") return "document.txt"
 

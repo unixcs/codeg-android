@@ -653,6 +653,14 @@ class SessionDetailViewModel @Inject constructor(
         // A fork is mid-flight: the session row is about to be re-pointed, so a send
         // now would land on the wrong session (or race the re-point entirely).
         if (_ui.value.forking) return false
+        // 批v201 (R15 🟠2): a null client used to fall through to runSend's
+        // `val c = client ?: return` — the composer had already been cleared and the
+        // send just… never happened: no notice, no draft restore, nothing. Refuse at
+        // the entry instead, while the composer still holds the text.
+        if (client == null) {
+            _ui.update { it.copy(notice = appContext.getString(R.string.send_no_client)) }
+            return false
+        }
 
         // 2 MiB axum prompt-body ceiling (v149.2): the composer's aggregate
         // attachment cap enforces this at pick time, but a restored draft or a
@@ -860,6 +868,20 @@ class SessionDetailViewModel @Inject constructor(
         // at replay time too, not just park time. (replayParkedSends routes busy
         // replays to the queue instead of dropping them — 批v165 R2 P0.)
         if (_ui.value.isInFlight || _ui.value.forking) return
+
+        // 批v201 (R15 🟠2): the gate REPLAY reaches here without send()'s entry
+        // guards — a null client would run runSend straight into its silent
+        // early-return with the draft already cleared. Hand the text back to the
+        // composer via the one-shot restore chain instead of losing it.
+        if (client == null) {
+            _ui.update {
+                it.copy(
+                    notice = appContext.getString(R.string.send_no_client),
+                    restoreDraft = text.ifEmpty { null },
+                )
+            }
+            return
+        }
 
         // Supersede any post-turn reconcile still running for the previous turn so it can't
         // wipe the turn we're about to start (its identity guard is the backstop).
@@ -1083,7 +1105,10 @@ class SessionDetailViewModel @Inject constructor(
         if (conversationId != null) return
         val c = client ?: return
         val f = folder ?: throw IllegalStateException("No folder available to start a task")
-        val id = c.createConversation(f.id, agent, title = firstPrompt.take(60))
+        // 批v201 (R15 🟡): take(60) counts UTF-16 units — an emoji-heavy prompt can
+        // end mid-surrogate (the pair's low half is unit 61) and hand the server a
+        // corrupt title. Strip the trailing lone surrogate.
+        val id = c.createConversation(f.id, agent, title = sanitizeTitle(firstPrompt.take(60)))
         conversationId = id
         // v134 folder memory: the accepted default is still a choice — record it so
         // the next new task keeps defaulting here even if the user never opened the picker.
@@ -1093,6 +1118,14 @@ class SessionDetailViewModel @Inject constructor(
         // the send (the session exists; the chip retries on the next tap).
         linkDraftProjects(id)
         _ui.update { it.copy(isNew = false) }
+    }
+
+    /** 批v201 (R15 🟡): a UTF-16-unit clamp can end mid-surrogate; drop the trailing
+     *  lone surrogate so the server never stores a corrupt title. */
+    private fun sanitizeTitle(raw: String): String {
+        if (raw.isEmpty()) return raw
+        val last = raw.last()
+        return if (last.isHighSurrogate() || last.isLowSurrogate()) raw.dropLast(1) else raw
     }
 
     /** Persist the composer's project picks for a just-created session. */
@@ -2189,6 +2222,12 @@ class SessionDetailViewModel @Inject constructor(
                 // it lands (the reload flushes again on the new session).
                 if (_ui.value.forking) return@launch
                 val head = _ui.value.queue.firstOrNull() ?: return@launch
+                // 批v201 (R15 🟡5): one id per queued head, reused across this
+                // flush job's retries — a prompt that actually landed server-side
+                // but whose response was lost is deduped on the retry instead of
+                // double-sending. (BUSY exits the job: the server never accepted,
+                // so the next job mints a fresh id for the same head.)
+                val headMessageId = UUID.randomUUID().toString()
                 // 批v165 review R1 (P1): the flush used to bypass send()'s
                 // delegation gate entirely — an @-mention draft queued while a
                 // turn ran would flush as inert text, the exact silent failure
@@ -2211,7 +2250,7 @@ class SessionDetailViewModel @Inject constructor(
                             val cc = client
                             if (cid != null && cc != null) {
                                 viewModelScope.launch {
-                                    if (sendQueued(cc, cid, head.text) == SendOutcome.SENT) {
+                                    if (sendQueued(cc, cid, head.text, UUID.randomUUID().toString()) == SendOutcome.SENT) {
                                         removeQueued(head.id)
                                     }
                                     // BUSY/FAILED: leave the row queued —
@@ -2242,15 +2281,57 @@ class SessionDetailViewModel @Inject constructor(
         }
     }
 
-    /** The flush's send: same server path as [runSend] but no optimistic bubble (the
-     *  queued row is the visual), no conversation creation (the queue only exists on
-     *  a live session) and — critically — failures RETURN instead of discarding to
-     *  the composer, so the row never silently vanishes. */
-    private suspend fun sendQueued(c: CodegClient, conversation: Int, text: String): SendOutcome {
+    /** The flush's send: same server path as [runSend], no conversation creation (the
+     *  queue only exists on a live session) and — critically — failures RETURN instead
+     *  of discarding to the composer, so the row never silently vanishes.
+     *
+     *  批v201 (R15 🟠1): the flush round used to POST the prompt with NO in-flight
+     *  state — `liveBuilder` stayed null, so the streamed reply had nowhere to land
+     *  (every event dropped), `finalizeTurn` early-returned, `reconcileAfterTurn`
+     *  never ran, and everything queued behind this head starved until the screen
+     *  was reloaded. Mirror [sendNow]'s attach: the queued row converts into the
+     *  optimistic user bubble, an empty builder receives the streamed reply, and the
+     *  turn-complete hooks fire. On BUSY/FAILED the attach is rolled back — a zombie
+     *  "Thinking…" with no real turn would block every future flush (the loop bails
+     *  on isInFlight).
+     *
+     *  批v201 (R15 🟡5): [clientMessageId] is minted once per queued head and reused
+     *  across this call's retries (see [maybeFlushQueue]). */
+    private suspend fun sendQueued(
+        c: CodegClient,
+        conversation: Int,
+        text: String,
+        clientMessageId: String,
+    ): SendOutcome {
+        // The queued row converts into the same optimistic user turn the composer
+        // path adds — without it there is a gap where the row is gone and nothing
+        // shows until the first stream event arrives.
+        val userTurn = MessageTurn(
+            id = "pending-${UUID.randomUUID()}",
+            role = TurnRole.USER,
+            blocks = listOf(ContentBlock.Text(text.trim())),
+            timestamp = Instant.now(),
+        )
+        // Fold in any previous turn that finished but was never reconciled, exactly
+        // like sendNow, so reusing the live slot doesn't drop its partial reply.
+        liveBuilder?.takeIf { !it.isStreaming && !it.isEmpty }?.let { promoteUnreconciled() }
+        val builder = LiveTurnBuilder()
+        liveBuilder = builder
+        turnBaseline = (_ui.value.turnsOffset ?: 0) + _ui.value.turns.size
+        _ui.update {
+            it.copy(
+                pendingUserTurns = it.pendingUserTurns + userTurn,
+                live = builder.snapshot(),
+                liveFromReattach = false,
+                isInFlight = true,
+                runStartedAt = System.currentTimeMillis(),
+                sendStatus = "Connecting…",
+            )
+        }
         return try {
             val conn = connectionId ?: run {
                 val info = runCatching { c.findConnection(conversation, externalId, agent) }.getOrNull()
-                    ?: return SendOutcome.FAILED
+                    ?: return rollbackQueuedSend(SendOutcome.FAILED, userTurn.id)
                 connectionId = info.connectionId
                 info.connectionId
             }
@@ -2260,16 +2341,37 @@ class SessionDetailViewModel @Inject constructor(
                 blocks = listOf(PromptInputBlock.Text(text)),
                 folderId = folder?.id,
                 conversationId = conversation,
-                clientMessageId = UUID.randomUUID().toString(),
+                clientMessageId = clientMessageId,
             )
             SendOutcome.SENT
         } catch (e: CancellationException) {
             throw e
         } catch (e: ApiError.TurnInProgress) {
-            SendOutcome.BUSY
+            rollbackQueuedSend(SendOutcome.BUSY, userTurn.id)
         } catch (e: Exception) {
-            SendOutcome.FAILED
+            rollbackQueuedSend(SendOutcome.FAILED, userTurn.id)
         }
+    }
+
+    /** 批v201 (R15 🟠1): undo the in-flight attach a queued send made when the
+     *  prompt was NOT accepted — the caller keeps the row queued as the text's
+     *  visual, so leaving the optimistic bubble up would display it twice, and
+     *  leaving isInFlight up would deadlock the flush loop. (A FAILED prompt may
+     *  still have landed server-side; the shared [clientMessageId] dedupes the
+     *  retry, and reconcileAfterTurn refreshes `turns` if a reply does come.) */
+    private fun rollbackQueuedSend(outcome: SendOutcome, pendingTurnId: String): SendOutcome {
+        liveBuilder = null
+        _ui.update {
+            it.copy(
+                pendingUserTurns = it.pendingUserTurns.filterNot { t -> t.id == pendingTurnId },
+                live = null,
+                liveFromReattach = false,
+                isInFlight = false,
+                runStartedAt = null,
+                sendStatus = null,
+            )
+        }
+        return outcome
     }
 
     /** 5s → 15s → 45s between flush retries (×3 per attempt, exponent capped).
@@ -2660,10 +2762,15 @@ class SessionDetailViewModel @Inject constructor(
             }
             if (files.isNotEmpty()) {
                 val root = folder?.path ?: _ui.value.folderPath
+                // 批v201 (R16 🟡): same switch-guard as addFileAttachments — the
+                // append re-checks the generation and drops results that crossed
+                // a folder switch mid-batch.
+                val gen = workspaceGeneration
                 val c = client
                 val resolver = appContext.contentResolver
                 for (att in files) {
                     if (_ui.value.fileAttachments.size >= FILE_MAX_COUNT) { skipped++; continue }
+                    if (gen != workspaceGeneration) { skipped++; continue }
                     if (att.size > FILE_MAX_BYTES) {
                         skipped++
                         failures += appContext.getString(R.string.file_attach_reason_too_large, att.name)
@@ -2679,6 +2786,7 @@ class SessionDetailViewModel @Inject constructor(
                         inlineTextAttachment(resolver, uri, att.name, att.size)
                     }
                     if (prepared == null) { skipped++; continue }
+                    if (gen != workspaceGeneration) { skipped++; continue }
                     _ui.update { it.copy(fileAttachments = it.fileAttachments + prepared) }
                     added++
                 }
@@ -2719,6 +2827,12 @@ class SessionDetailViewModel @Inject constructor(
     fun addFileAttachments(uris: List<Uri>, resolver: ContentResolver) {
         if (uris.isEmpty()) return
         val root = folder?.path ?: _ui.value.folderPath
+        // 批v201 (R16 🟡): a folder switch mid-batch re-points workspaceGeneration —
+        // uploads still in flight land in the OLD workspace and their absolutePath
+        // points outside the new session's root. The append below re-checks the
+        // generation and discards results that crossed the switch; remaining files
+        // stop uploading (the picker's context changed under us).
+        val gen = workspaceGeneration
         viewModelScope.launch {
             val c = client
             var added = 0
@@ -2726,6 +2840,7 @@ class SessionDetailViewModel @Inject constructor(
             val failures = mutableListOf<String>()
             for (uri in uris) {
                 if (_ui.value.fileAttachments.size >= FILE_MAX_COUNT) { skipped++; continue }
+                if (gen != workspaceGeneration) { skipped++; continue }
                 val name = queryDisplayName(resolver, uri) ?: uri.lastPathSegment ?: "file-${System.currentTimeMillis()}"
                 val size = querySize(resolver, uri) ?: 0L
                 if (size > FILE_MAX_BYTES) {
@@ -2742,6 +2857,10 @@ class SessionDetailViewModel @Inject constructor(
                     inlineTextAttachment(resolver, uri, name, size)
                 }
                 if (att == null) { skipped++; continue }
+                // 批v201 (R16 🟡): the folder switched while THIS upload was in
+                // flight — its bytes landed in the old workspace and selectFolder's
+                // strip can't see it (not appended yet). Drop it here.
+                if (gen != workspaceGeneration) { skipped++; continue }
                 _ui.update { it.copy(fileAttachments = it.fileAttachments + att) }
                 added++
             }
@@ -2822,14 +2941,30 @@ class SessionDetailViewModel @Inject constructor(
         _ui.update { it.copy(fileAttachments = it.fileAttachments.filterNot { f -> f.id == id }) }
     }
 
-    /** No-workspace fallback: small text files ride inside the prompt as a fenced block. */
+    /** No-workspace fallback: small text files ride inside the prompt as a fenced block.
+     *  批v201 (R16 🟠): some SAF providers report no SIZE column — querySize null →
+     *  the caller passes 0 — which sailed past the size gate and read the WHOLE
+     *  stream into memory: a picked multi-GB file OOM'd the process. Read at most
+     *  FILE_MAX_INLINE_BYTES and refuse anything longer (readNBytes is API 33+;
+     *  minSdk is 31, so this is a manual bounded loop). */
     private suspend fun inlineTextAttachment(resolver: ContentResolver, uri: Uri, name: String, size: Long): FileAttachment? {
         if (size > FILE_MAX_INLINE_BYTES) return null
         val kind = docPreviewKindOf(name)
         if (kind != DocPreviewKind.TEXT && kind != DocPreviewKind.MARKDOWN) return null
         return withContext(Dispatchers.IO) {
-            val text = runCatching { resolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull()
-                ?: return@withContext null
+            val text = runCatching {
+                resolver.openInputStream(uri)?.use { input ->
+                    val buffer = java.io.ByteArrayOutputStream(64 * 1024)
+                    val chunk = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        if (buffer.size() + n > FILE_MAX_INLINE_BYTES) return@withContext null
+                        buffer.write(chunk, 0, n)
+                    }
+                    buffer.toString("UTF-8")
+                }
+            }.getOrNull() ?: return@withContext null
             FileAttachment(id = UUID.randomUUID().toString(), name = name, size = size, inlineContent = text)
         }
     }
@@ -2885,6 +3020,17 @@ class SessionDetailViewModel @Inject constructor(
      *  the command/config lists for the new context. */
     fun selectFolder(newFolder: FolderDetail) {
         if (!_ui.value.isDraftEditable || newFolder.id == folder?.id) return
+        // 批v201 (R16 🟡): uploads staged into the OLD folder's workspace carry an
+        // absolutePath under it; after a folder switch the new session's agent can
+        // lose access to a file outside its workspace root — silently unreadable
+        // when the send fires. Drop the ones that no longer resolve and say so.
+        // (Inline-pasted text has no absolutePath — it rides the prompt and
+        // survives any switch.)
+        val newPath = newFolder.path.trim().trimEnd('/')
+        val (kept, dropped) = _ui.value.fileAttachments.partition { att ->
+            val p = att.absolutePath ?: return@partition true
+            newPath.isNotEmpty() && p.startsWith("$newPath/")
+        }
         folder = newFolder
         currentBranch = newFolder.gitBranch
         connectionId = null
@@ -2898,6 +3044,9 @@ class SessionDetailViewModel @Inject constructor(
                 folderPath = newFolder.path,
                 selectedFolderId = newFolder.id,
                 currentBranch = newFolder.gitBranch,
+                fileAttachments = kept,
+                notice = if (dropped.isEmpty()) it.notice
+                else appContext.getString(R.string.file_attach_dropped_folder, dropped.size),
             )
         }
         refreshWorkspaceCatalog()
@@ -3743,23 +3892,17 @@ class SessionDetailViewModel @Inject constructor(
             showNotice(appContext.getString(R.string.session_info_unavailable))
             return
         }
-        val rooted = if (path.startsWith("$root/")) {
-            root to path.removePrefix("$root/")
-        } else {
-            // 审查批v178: dot segments stay rejected even on the re-rooted call.
-            val parent = path.substringBeforeLast('/')
-            val name = path.substringAfterLast('/')
-            if (path.startsWith("/") && parent.startsWith("/") && name != "." && name != "..") {
-                parent to name
-            } else {
-                null
-            }
-        }
-        if (rooted == null) {
+        // 批v201 (R16): the local rooted-pair logic missed the ".." rejection —
+        // a tapped "/root/../etc/passwd" passed as a nested path and rode into the
+        // preview RPC. Use the SAME resolver as the open-with/share paths
+        // (isSafeRelativePath gate + outside-root re-rooting + relative-path
+        // support) so all three document paths share one traversal gate.
+        val target = resolveWorkspaceOpenTarget(root, path)
+        if (target == null) {
             showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
             return
         }
-        val (readRoot, rel) = rooted
+        val (readRoot, rel) = target.rootPath to target.relativePath
         // 批v201: PDFs cannot ride the text preview RPC — stream the bytes into
         // cache and let the dialog render them with PdfRenderer. The dialog opens
         // immediately (pdfFile null = loading) and fills in when the download lands.
@@ -3859,6 +4002,11 @@ class SessionDetailViewModel @Inject constructor(
      * share-as-file path wrote the TEXT preview content, which for binary kinds
      * was garbage. Streams the actual bytes through [downloadWorkspaceToCache]
      * and sends an EXTRA_STREAM chooser (ClipData-mirrored, same as text share).
+     *
+     * 批v201 (R16 🟡): one dialog action at a time — a double-tap used to run two
+     * full downloads and stack two choosers ([docActionJob]). And when the in-app
+     * PDF preview is open on this exact path, share ITS local copy: the bytes the
+     * user is looking at, no second download of a (possibly hundreds-of-MB) file.
      */
     fun shareDocPreviewFile(path: String?) {
         val activeClient = client ?: return
@@ -3867,15 +4015,22 @@ class SessionDetailViewModel @Inject constructor(
             showNotice(appContext.getString(R.string.session_info_unavailable))
             return
         }
+        docActionJob?.let { if (it.isActive) return }
         val target = resolveWorkspaceOpenTarget(root, path)
         if (target == null) {
             showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
             return
         }
         val name = path.substringAfterLast('/')
-        viewModelScope.launch {
+        docActionJob = viewModelScope.launch {
             val outcome = runCatching {
-                val file = downloadWorkspaceToCache(appContext, activeClient, target.rootPath, target.relativePath, name, cacheDirName = "shared")
+                val preview = _ui.value.docPreview
+                val cached = if (preview?.path == path && preview.kind == DocPreviewKind.PDF) {
+                    preview.pdfFile?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
+                } else {
+                    null
+                }
+                val file = cached ?: downloadWorkspaceToCache(appContext, activeClient, target.rootPath, target.relativePath, name, cacheDirName = "shared")
                 val uri = androidx.core.content.FileProvider.getUriForFile(
                     appContext,
                     appContext.packageName + ".fileprovider",
@@ -3900,13 +4055,34 @@ class SessionDetailViewModel @Inject constructor(
         }
     }
 
-    private fun openExternally(activeClient: CodegClient, root: String, path: String, name: String) {
+    /** 批v201 (R16 🟡): the preview dialog's one-at-a-time gate — share and
+     *  open-externally run full workspace downloads; a second tap while one is
+     *  in flight stacked a second chooser on the first. */
+    private var docActionJob: Job? = null
+
+    /**
+     * 批v201: the preview dialog's 用其他应用打开 — same plumbing as
+     * [openPathExternally] but without the extension gate (the dialog only
+     * offers the action for kinds it cannot render itself).
+     */
+    fun openDocPreviewExternally(path: String?) {
+        val activeClient = client ?: return
+        val root = folder?.path ?: _ui.value.folderPath
+        if (path.isNullOrBlank() || root.isNullOrBlank()) {
+            showNotice(appContext.getString(R.string.session_info_unavailable))
+            return
+        }
+        docActionJob?.let { if (it.isActive) return }
+        docActionJob = openExternally(activeClient, root, path, path.substringAfterLast('/'))
+    }
+
+    private fun openExternally(activeClient: CodegClient, root: String, path: String, name: String): Job {
         val target = resolveWorkspaceOpenTarget(root, path)
         if (target == null) {
             showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
-            return
+            return Job().apply { complete() } // already-completed no-op gate placeholder
         }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             val result = runCatching {
                 openWithWorkspaceFile(
                     context = appContext,

@@ -61,10 +61,21 @@ suspend fun downloadWorkspaceToCache(
     pruneOldCacheDirs(cachedRoot)
     val dir = File(cachedRoot, UUID.randomUUID().toString()).apply { mkdirs() }
     val target = File(dir, safeShareFileName(fileName).ifEmpty { "file" })
-    target.outputStream().buffered().use { output ->
-        client.downloadWorkspace(rootPath, path, isDir = false) { chunk ->
-            output.write(chunk)
+    // 批v201 (R16 🟡8): a failed/cancelled download used to leave its half-written
+    // UUID dir behind until the next download to the same root pruned it — weak
+    // networks could accumulate orphans. Remove it before propagating.
+    try {
+        target.outputStream().buffered().use { output ->
+            client.downloadWorkspace(rootPath, path, isDir = false) { chunk ->
+                output.write(chunk)
+            }
         }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        dir.deleteRecursively()
+        throw e
+    } catch (e: Throwable) {
+        dir.deleteRecursively()
+        throw e
     }
     target
 }
