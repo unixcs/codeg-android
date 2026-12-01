@@ -11,6 +11,7 @@ import app.codeg.android.core.model.PlanEntry
 import app.codeg.android.core.model.TurnRole
 import app.codeg.android.core.model.TurnUsage
 import app.codeg.android.feature.sessiondetail.LiveSegment
+import app.codeg.android.feature.sessiondetail.rendering.CodeBuddyCompact
 import app.codeg.android.feature.sessiondetail.rendering.ContextCompaction
 import app.codeg.android.feature.sessiondetail.LiveToolCallState
 import app.codeg.android.feature.sessiondetail.LiveTurnState
@@ -190,8 +191,21 @@ object TranscriptTimeline {
             val turn = source[i]
             when (turn.role) {
                 TurnRole.USER -> {
-                    lastUserId = turn.id
-                    nodes.add(TimelineNode(turn.id, NodeContent.User(turn), agent, startsGroup = true))
+                    // CodeBuddy's compaction lands in history as a plain user turn — its
+                    // ACP replay strips every marker the CLI itself uses (see
+                    // [CodeBuddyCompact]) — so it would render as a user bubble and a
+                    // bogus TOC entry. Show it as the same compaction divider the live
+                    // path uses, collapsing consecutive artifacts (summary → continue
+                    // prompt) onto one divider. lastUserId stays put so reply-fork
+                    // anchoring never targets a hidden turn.
+                    if (agent == AgentType.CODE_BUDDY && CodeBuddyCompact.isInternalArtifact(turn)) {
+                        if (nodes.lastOrNull()?.content !is NodeContent.Compaction) {
+                            nodes.add(TimelineNode(turn.id, NodeContent.Compaction(null, null, false), agent))
+                        }
+                    } else {
+                        lastUserId = turn.id
+                        nodes.add(TimelineNode(turn.id, NodeContent.User(turn), agent, startsGroup = true))
+                    }
                     i++
                 }
                 TurnRole.SYSTEM -> {
@@ -277,7 +291,7 @@ object TranscriptTimeline {
         val parts = mutableListOf<RenderPart>()
         for (seg in live.segments) {
             when (seg) {
-                is LiveSegment.Text -> if (seg.text.isNotBlank()) parts.add(RenderPart.Text(seg.text))
+                is LiveSegment.Text -> if (seg.text.isNotBlank()) parts.add(RenderPart.Text(seg.text, parserKey = seg.id))
                 is LiveSegment.Thinking -> if (seg.text.isNotBlank()) parts.add(RenderPart.Reasoning(seg.text))
                 // Same boundary-marker treatment as the persisted path: codex emits the
                 // `Context compacting` → `Context compacted` pair on one id, so the
@@ -302,7 +316,7 @@ object TranscriptTimeline {
     private fun nodesFor(part: RenderPart, ownerId: String, index: Int, agent: AgentType, cached: Boolean): List<TimelineNode> {
         val base = "$ownerId#$index"
         return when (part) {
-            is RenderPart.Text -> textBlockNodes(part.text, base, agent, cached)
+            is RenderPart.Text -> textBlockNodes(part.text, base, agent, cached, part.parserKey)
             is RenderPart.Reasoning -> listOf(TimelineNode(base, NodeContent.Reasoning(part.text), agent))
             is RenderPart.Tool -> listOf(TimelineNode("tool-${part.vm.id}", NodeContent.Tool(part.vm), agent))
             is RenderPart.ToolGroup -> {
@@ -332,8 +346,11 @@ object TranscriptTimeline {
      * whole segment) each flush. [RailStyle] marks the head (avatar) vs the markerless,
      * tight-spaced continuation rows.
      */
-    private fun textBlockNodes(text: String, base: String, agent: AgentType, cached: Boolean): List<TimelineNode> {
-        val blocks = if (cached) MarkdownCache.blocks(text) else LiveBlockParser.parse(base, text)
+    private fun textBlockNodes(text: String, base: String, agent: AgentType, cached: Boolean, parserKey: String? = null): List<TimelineNode> {
+        // Live parsing keys on the SEGMENT id (stable across flushes) when threaded
+        // through — a part-index key shifts when a tool inserts mid-turn and forces
+        // a full re-parse of every later text segment (批v200 R5 🟡).
+        val blocks = if (cached) MarkdownCache.blocks(text) else LiveBlockParser.parse(parserKey ?: base, text)
         if (blocks.isEmpty()) return emptyList()
         return blocks.mapIndexed { k, block ->
             val id = if (k == 0) base else "$base#b$k"

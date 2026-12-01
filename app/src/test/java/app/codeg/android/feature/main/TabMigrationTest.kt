@@ -2,6 +2,7 @@ package app.codeg.android.feature.main
 
 import app.codeg.android.core.datastore.migrateHomeTabOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -16,9 +17,12 @@ class TabMigrationTest {
     fun `saved order keeps survivors and re-appends the rest`() {
         val migrated = HomeTab.orderedBy(listOf("chats", "folders", "activity", "search", "settings"))
         // "chats"/"activity"/"settings" survive in saved order; the demoted push
-        // routes are dropped; the remaining tabs append in enum order.
+        // routes are dropped; the remaining tabs append in enum order. 批v180:
+        // SETTINGS survived in the saved head, so DEVICES (enum tail) lands
+        // AFTER it here — landing BEFORE 设置 only happens when
+        // setDevicesTabEnabled materializes the resolved order (审查R1).
         assertEquals(
-            listOf(HomeTab.CHATS, HomeTab.ACTIVITY, HomeTab.SETTINGS, HomeTab.INBOX, HomeTab.TASKS),
+            listOf(HomeTab.CHATS, HomeTab.ACTIVITY, HomeTab.SETTINGS, HomeTab.INBOX, HomeTab.TASKS, HomeTab.DEVICES),
             migrated,
         )
     }
@@ -31,9 +35,10 @@ class TabMigrationTest {
     @Test
     fun `unknown routes are dropped without resurrecting push surfaces`() {
         val migrated = HomeTab.orderedBy(listOf("chats", "search", "bogus", "inbox"))
-        // known=[CHATS, INBOX] first, then every remaining tab in enum order.
+        // known=[CHATS, INBOX] first, then every remaining tab in enum order
+        // (批v180: DEVICES rides the enum tail, before SETTINGS).
         assertEquals(
-            listOf(HomeTab.CHATS, HomeTab.INBOX, HomeTab.ACTIVITY, HomeTab.TASKS, HomeTab.SETTINGS),
+            listOf(HomeTab.CHATS, HomeTab.INBOX, HomeTab.ACTIVITY, HomeTab.TASKS, HomeTab.DEVICES, HomeTab.SETTINGS),
             migrated,
         )
     }
@@ -85,6 +90,20 @@ class TabMigrationTest {
     fun `a visible start tab is preserved`() {
         val tabs = visibleTabs(savedOrder = emptyList(), hidden = listOf("activity"))
         assertEquals(HomeTab.INBOX, resolveStartTab("inbox", tabs))
+    }
+
+    @Test
+    fun `batch v180 - the devices tab is opt-in and off by default`() {
+        // Default (two-arg) calls keep the historical behaviour: DEVICES stays off
+        // the bar until the caller passes the live toggle.
+        val without = visibleTabs(savedOrder = emptyList(), hidden = emptyList())
+        assertTrue(HomeTab.DEVICES !in without)
+        val with = visibleTabs(savedOrder = emptyList(), hidden = emptyList(), devicesTabEnabled = true)
+        assertTrue(HomeTab.DEVICES in with)
+        // The persisted route resolves even while the tab is hidden — resolveStartTab
+        // then falls back to the first visible tab (ACTIVITY leads the enum order).
+        assertEquals(HomeTab.DEVICES, HomeTab.byRoute("devices"))
+        assertEquals(HomeTab.ACTIVITY, resolveStartTab("devices", without))
     }
 
     @Test

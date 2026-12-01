@@ -26,6 +26,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -38,6 +41,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -53,9 +58,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -80,6 +91,18 @@ import kotlinx.coroutines.launch
 
 private enum class SheetPage { Main, Branch }
 
+/** A flattened config-option value rendered as a compact chip or segment. */
+internal data class ConfigOptionChoice(
+    val value: String,
+    val label: String,
+    val description: String?,
+    val selected: Boolean,
+)
+
+/** Flatten server config groups into the values the compact selector can apply. */
+internal fun flattenChoiceValues(option: SessionConfigOption): List<SessionConfigSelectOption> =
+    if (option.kind.groups.isNotEmpty()) option.kind.groups.flatMap { it.options } else option.kind.options
+
 /** The `applying` key for the mode selector (config options key by their own id). Keying by
  *  the logical selector — not the specific value — lets us lock every row of that selector
  *  while one apply is in flight, so a late-returning apply can't clobber a newer pick. */
@@ -100,6 +123,8 @@ fun AgentOptionsSheet(
     onDismiss: () -> Unit,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val modelColumns by viewModel.agentOptionsModelColumns.collectAsStateWithLifecycle()
+    val configColumns by viewModel.agentOptionsConfigColumns.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -133,6 +158,44 @@ fun AgentOptionsSheet(
     val applySeqByKey = remember { mutableMapOf<String, Long>() }
     val applyFailedNote = stringResource(R.string.agentopts_apply_failed)
     val applyBusyNote = stringResource(R.string.agentopts_apply_busy)
+    fun applyConfig(option: SessionConfigOption, valueId: String) {
+        val key = option.id
+        val previous = currentValues[key]
+        currentValues = currentValues + (key to valueId)
+        applying = applying + key
+        noteText = null
+        noteKey = null
+        val epoch = applyEpoch
+        val seq = ++applySeq
+        applySeqByKey[key] = seq
+        scope.launch {
+            val outcome = viewModel.applyConfig(key, valueId)
+            if (epoch != applyEpoch) return@launch
+            val latest = applySeqByKey[key] == seq
+            if (latest) applying = applying - key
+            when (outcome) {
+                is OptionApplyOutcome.Applied -> if (latest) {
+                    currentValues = currentValues + (key to outcome.value)
+                    if (noteKey == key) {
+                        noteText = null
+                        noteKey = null
+                    }
+                }
+                OptionApplyOutcome.Busy -> if (latest) {
+                    currentValues = if (previous != null) currentValues + (key to previous) else currentValues - key
+                    noteText = applyBusyNote
+                    noteKey = key
+                    noteStamp += 1
+                }
+                OptionApplyOutcome.Failed -> if (latest) {
+                    currentValues = if (previous != null) currentValues + (key to previous) else currentValues - key
+                    noteText = applyFailedNote
+                    noteKey = key
+                    noteStamp += 1
+                }
+            }
+        }
+    }
     // Every notice self-clears: a failure two taps ago must not linger over a pick that
     // has since applied (the reported "switched fine but still warned" symptom).
     LaunchedEffect(noteStamp) {
@@ -199,8 +262,21 @@ fun AgentOptionsSheet(
             )
 
             SheetPage.Main -> {
-                val hasConfig = data.configOptions.isNotEmpty()
+                // An empty config option must not suppress Mode (the server can
+                // advertise a placeholder while its catalog is loading).
+                val modelOption = data.configOptions.firstOrNull {
+                    it.id == "model" || it.category == "model" || it.name.equals("Model", ignoreCase = true)
+                }?.takeIf { flattenChoiceValues(it).isNotEmpty() }
+                val configSections = data.configOptions.filter { option ->
+                    option != modelOption && flattenChoiceValues(option).isNotEmpty()
+                }
+                val hasConfig = modelOption != null || configSections.isNotEmpty()
                 val showModes = data.modes?.availableModes?.isNotEmpty() == true && !hasConfig
+                // Keyed to the context: a query typed for Codex must not hide
+                // CodeBuddy's models after a switch.
+                var modelQuery by rememberSaveable(ui.agent.wire, ui.selectedFolderId) {
+                    mutableStateOf("")
+                }
                 // The notice is pinned to the bottom of the sheet, OUTSIDE the scroll
                 // container: with a long selector list it used to sit above the fold, so
                 // a failed pick on a row further down produced a warning the user never
@@ -240,6 +316,26 @@ fun AgentOptionsSheet(
                             Text(stringResource(R.string.agentopts_busy), fontSize = 12.sp, color = colors.textTertiary)
                         }
 
+                        if (!loading && modelOption != null) {
+                            val query = modelQuery.trim()
+                            CompactOptionSection(
+                                title = stringResource(R.string.agentopts_model),
+                                option = modelOption,
+                                currentValue = currentValues[modelOption.id],
+                                busy = modelOption.id in applying,
+                                locked = ui.isInFlight,
+                                query = modelQuery,
+                                onQueryChange = { modelQuery = it },
+                                onClearQuery = { modelQuery = "" },
+                                noMatchText = stringResource(R.string.agentopts_no_matching_model, query),
+                                activeLabel = activeModelLabel(modelOption, currentValues[modelOption.id]),
+                                showSearch = true,
+                                modelColumns = modelColumns,
+                            ) { valueId ->
+                                applyConfig(modelOption, valueId)
+                            }
+                        }
+
                         when {
                             loading -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = colors.accent)
@@ -247,99 +343,80 @@ fun AgentOptionsSheet(
                             showModes -> {
                                 Text(stringResource(R.string.agentopts_mode), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textTertiary)
                                 val modeApplying = MODE_APPLY in applying
-                                OptionGroup {
-                                    data.modes!!.availableModes.forEachIndexed { i, mode ->
-                                        if (i > 0) GroupDivider()
-                                        // Lock every mode row while a mode apply is in flight; also while a
-                                        // turn is running (options can't change mid-response — and an apply
-                                        // that failed then could null the live turn's connection). Spinner on
-                                        // the optimistically-selected row.
-                                        OptionRow(mode.name.ifEmpty { mode.id }, mode.description, selected = currentMode == mode.id, busy = modeApplying && currentMode == mode.id, enabled = !modeApplying && !ui.isInFlight) {
-                                            // Move the checkmark instantly (iOS parity); the apply runs in the
-                                            // background and reverts to the previous pick only on real failure.
-                                            val previous = currentMode
-                                            currentMode = mode.id
-                                            applying = applying + MODE_APPLY
-                                            noteText = null
-                                            noteKey = null
-                                            val epoch = applyEpoch
-                                            val seq = ++applySeq
-                                            applySeqByKey[MODE_APPLY] = seq
-                                            scope.launch {
-                                                val outcome = viewModel.applyMode(mode.id)
-                                                // The sheet reloaded for another context while this ran. A
-                                                // newer pick for THIS selector also owns the row now: its
-                                                // own completion moves the value and releases the lock.
-                                                if (epoch != applyEpoch) return@launch
-                                                val latest = applySeqByKey[MODE_APPLY] == seq
-                                                if (latest) applying = applying - MODE_APPLY
-                                                when (outcome) {
-                                                    // Adopt the reconciled/normalized value.
-                                                    is OptionApplyOutcome.Applied -> if (latest) {
-                                                        currentMode = outcome.value
-                                                        // Retire only this selector's own stale notice.
-                                                        if (noteKey == MODE_APPLY) {
-                                                            noteText = null
-                                                            noteKey = null
-                                                        }
+                                val modes = data.modes!!.availableModes
+                                // Lock every mode chip while a mode apply is in flight; also while a
+                                // turn is running (options can't change mid-response — and an apply
+                                // that failed then could null the live turn's connection). Spinner on
+                                // the optimistically-selected chip.
+                                CompactChoiceGrid(
+                                    choices = modes.map { mode ->
+                                        ConfigOptionChoice(
+                                            value = mode.id,
+                                            label = mode.name.ifEmpty { mode.id },
+                                            description = mode.description,
+                                            selected = currentMode == mode.id,
+                                        )
+                                    },
+                                    busy = modeApplying,
+                                    locked = ui.isInFlight,
+                                    requestedColumns = configColumns,
+                                ) { modeId ->
+                                    val mode = modes.firstOrNull { it.id == modeId }
+                                    if (mode != null) {
+                                        // Move the checkmark instantly (iOS parity); the apply runs in the
+                                        // background and reverts to the previous pick only on real failure.
+                                        val previous = currentMode
+                                        currentMode = mode.id
+                                        applying = applying + MODE_APPLY
+                                        noteText = null
+                                        noteKey = null
+                                        val epoch = applyEpoch
+                                        val seq = ++applySeq
+                                        applySeqByKey[MODE_APPLY] = seq
+                                        scope.launch {
+                                            val outcome = viewModel.applyMode(mode.id)
+                                            // The sheet reloaded for another context while this ran. A
+                                            // newer pick for THIS selector also owns the row now: its
+                                            // own completion moves the value and releases the lock.
+                                            if (epoch != applyEpoch) return@launch
+                                            val latest = applySeqByKey[MODE_APPLY] == seq
+                                            if (latest) applying = applying - MODE_APPLY
+                                            when (outcome) {
+                                                // Adopt the reconciled/normalized value.
+                                                is OptionApplyOutcome.Applied -> if (latest) {
+                                                    currentMode = outcome.value
+                                                    // Retire only this selector's own stale notice.
+                                                    if (noteKey == MODE_APPLY) {
+                                                        noteText = null
+                                                        noteKey = null
                                                     }
-                                                    OptionApplyOutcome.Busy -> if (latest) {
-                                                        currentMode = previous
-                                                        noteText = applyBusyNote
-                                                        noteKey = MODE_APPLY
-                                                        noteStamp += 1
-                                                    }
-                                                    OptionApplyOutcome.Failed -> if (latest) {
-                                                        currentMode = previous
-                                                        noteText = applyFailedNote
-                                                        noteKey = MODE_APPLY
-                                                        noteStamp += 1
-                                                    }
+                                                }
+                                                OptionApplyOutcome.Busy -> if (latest) {
+                                                    currentMode = previous
+                                                    noteText = applyBusyNote
+                                                    noteKey = MODE_APPLY
+                                                    noteStamp += 1
+                                                }
+                                                OptionApplyOutcome.Failed -> if (latest) {
+                                                    currentMode = previous
+                                                    noteText = applyFailedNote
+                                                    noteKey = MODE_APPLY
+                                                    noteStamp += 1
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                            hasConfig -> data.configOptions.forEach { option ->
-                                ConfigOptionSection(option, currentValues[option.id], optionApplying = option.id in applying, locked = ui.isInFlight) { valueId ->
-                                    // Optimistic: move the checkmark now, revert only if the apply fails.
-                                    val key = option.id
-                                    val previous = currentValues[option.id]
-                                    currentValues = currentValues + (key to valueId)
-                                    applying = applying + key
-                                    noteText = null
-                                    noteKey = null
-                                    val epoch = applyEpoch
-                                    val seq = ++applySeq
-                                    applySeqByKey[key] = seq
-                                    scope.launch {
-                                        val outcome = viewModel.applyConfig(key, valueId)
-                                        if (epoch != applyEpoch) return@launch
-                                        val latest = applySeqByKey[key] == seq
-                                        if (latest) applying = applying - key
-                                        when (outcome) {
-                                            is OptionApplyOutcome.Applied -> if (latest) {
-                                                currentValues = currentValues + (key to outcome.value)
-                                                if (noteKey == key) {
-                                                    noteText = null
-                                                    noteKey = null
-                                                }
-                                            }
-                                            OptionApplyOutcome.Busy -> if (latest) {
-                                                currentValues = if (previous != null) currentValues + (key to previous) else currentValues - key
-                                                noteText = applyBusyNote
-                                                noteKey = key
-                                                noteStamp += 1
-                                            }
-                                            OptionApplyOutcome.Failed -> if (latest) {
-                                                currentValues = if (previous != null) currentValues + (key to previous) else currentValues - key
-                                                noteText = applyFailedNote
-                                                noteKey = key
-                                                noteStamp += 1
-                                            }
-                                        }
-                                    }
+                            hasConfig -> configSections.forEach { option ->
+                                ConfigOptionSection(
+                                    option = option,
+                                    currentValue = currentValues[option.id],
+                                    optionApplying = option.id in applying,
+                                    locked = ui.isInFlight,
+                                    requestedColumns = configColumns,
+                                ) { valueId ->
+                                    applyConfig(option, valueId)
                                 }
                             }
                             else -> Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
@@ -708,20 +785,145 @@ private fun BranchSectionLabel(text: String) {
 
 // region Mode / config selectors (shared)
 
+internal fun SessionConfigOption.toChoices(currentValue: String?): List<ConfigOptionChoice> =
+    flattenChoiceValues(this).map { option ->
+        ConfigOptionChoice(
+            value = option.value,
+            label = option.name.ifEmpty { option.value },
+            description = option.description,
+            selected = option.value == currentValue,
+        )
+    }
+
 @Composable
-private fun ConfigOptionSection(option: SessionConfigOption, currentValue: String?, optionApplying: Boolean, locked: Boolean, onSelect: (String) -> Unit) {
+private fun CompactOptionSection(
+    title: String,
+    option: SessionConfigOption,
+    currentValue: String?,
+    busy: Boolean,
+    locked: Boolean,
+    query: String = "",
+    onQueryChange: (String) -> Unit = {},
+    onClearQuery: () -> Unit = {},
+    noMatchText: String? = null,
+    activeLabel: String? = null,
+    showSearch: Boolean = false,
+    modelColumns: Int = 1,
+    onSelect: (String) -> Unit,
+) {
     val colors = CodegTheme.colors
-    val flat: List<SessionConfigSelectOption> = if (option.kind.groups.isNotEmpty()) option.kind.groups.flatMap { it.options } else option.kind.options
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(option.name.uppercase().ifEmpty { option.id.uppercase() }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textTertiary)
-        OptionGroup {
-            flat.forEachIndexed { i, opt ->
-                if (i > 0) GroupDivider()
-                // Lock every row of this option while its apply is in flight, or while a turn is
-                // running ([locked]); spinner on the pick.
-                OptionRow(opt.name.ifEmpty { opt.value }, opt.description, selected = currentValue == opt.value, busy = optionApplying && currentValue == opt.value, enabled = !optionApplying && !locked) { onSelect(opt.value) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textTertiary)
+            activeLabel?.let {
+                Text(
+                    stringResource(R.string.agentopts_active_model, it),
+                    modifier = Modifier.weight(1f),
+                    fontSize = 11.sp,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
+        if (showSearch) {
+            TextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = { Text(stringResource(R.string.agentopts_search_model), color = colors.textTertiary) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = onClearQuery) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.search_clear), tint = colors.textSecondary)
+                        }
+                    }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = colors.codeSurface,
+                    unfocusedContainerColor = colors.codeSurface,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = colors.accent,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        val allChoices = option.toChoices(currentValue)
+        val groups = filterModelGroups(modelGroups(option), query)
+        val choicesById = allChoices.associateBy { it.value }
+        val visibleGroups = groups.mapNotNull { group ->
+            val options = group.options.filter { raw -> choicesById.containsKey(raw.value) }
+            if (options.isEmpty()) null else group.copy(options = options)
+        }
+        val selectedGroup = visibleGroups.firstOrNull { group ->
+            group.options.any { choicesById[it.value]?.selected == true }
+        }
+        val truncated = query.isEmpty() && visibleGroups.size > MAX_VISIBLE_MODEL_GROUPS
+        val flattenedGroups = if (truncated) {
+            val head = visibleGroups.take(MAX_VISIBLE_MODEL_GROUPS)
+            // The picked row must stay visible: a cap that drops the current
+            // provider leaves the user with no check mark anywhere in the list.
+            if (selectedGroup != null && selectedGroup !in head) {
+                head.dropLast(1) + selectedGroup
+            } else {
+                head
+            }
+        } else {
+            visibleGroups
+        }
+        val visibleChoices = flattenedGroups.flatMap { group -> group.options }.mapNotNull { raw ->
+            choicesById[raw.value]
+        }
+        if (visibleChoices.isEmpty()) {
+            if (!noMatchText.isNullOrEmpty()) Text(noMatchText, fontSize = 12.sp, color = colors.textSecondary)
+            return@Column
+        }
+        renderModelChoiceGroups(flattenedGroups, visibleChoices, busy, locked, modelColumns, onSelect)
+        if (truncated) {
+            Text(
+                stringResource(R.string.agentopts_more_models_hint),
+                fontSize = 11.sp,
+                color = colors.textTertiary,
+            )
+        }
+    }
+}
+
+private const val MAX_VISIBLE_MODEL_GROUPS = 24
+
+
+@Composable
+private fun ConfigOptionSection(
+    option: SessionConfigOption,
+    currentValue: String?,
+    optionApplying: Boolean,
+    locked: Boolean,
+    requestedColumns: Int,
+    onSelect: (String) -> Unit,
+) {
+    val colors = CodegTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(option.name.uppercase().ifEmpty { option.id.uppercase() }, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textTertiary)
+        val choices = option.toChoices(currentValue)
+        CompactChoiceGrid(
+            choices = choices,
+            busy = optionApplying,
+            locked = locked,
+            requestedColumns = requestedColumns,
+        ) { onSelect(it) }
     }
 }
 
@@ -736,18 +938,206 @@ private fun GroupDivider() {
 }
 
 @Composable
-private fun OptionRow(title: String, description: String?, selected: Boolean, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val colors = CodegTheme.colors
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 15.sp, color = colors.textPrimary)
-            description?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 12.sp, color = colors.textTertiary) }
+private fun CompactChoiceGrid(
+    choices: List<ConfigOptionChoice>,
+    busy: Boolean,
+    locked: Boolean,
+    requestedColumns: Int,
+    onSelect: (String) -> Unit,
+) {
+    val effectiveColumns = requestedConfigColumns(choices, requestedColumns)
+    if (effectiveColumns == 1) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            choices.forEach { choice ->
+                CompactChoiceChip(
+                    title = choice.label,
+                    isSelected = choice.selected,
+                    busy = busy && choice.selected,
+                    enabled = !busy && !locked,
+                    columns = 1,
+                    onClick = { onSelect(choice.value) },
+                )
+            }
         }
-        if (busy) CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(16.dp))
-        else if (selected) Icon(Icons.Rounded.Check, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            gridRows(choices, effectiveColumns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { choice ->
+                        Box(Modifier.weight(1f)) {
+                            CompactChoiceChip(
+                                title = choice.label,
+                                isSelected = choice.selected,
+                                busy = busy && choice.selected,
+                                enabled = !busy && !locked,
+                                columns = effectiveColumns,
+                                onClick = { onSelect(choice.value) },
+                            )
+                        }
+                    }
+                    repeat(effectiveColumns - row.size) { Box(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactChoiceChip(
+    title: String,
+    isSelected: Boolean,
+    busy: Boolean,
+    enabled: Boolean,
+    columns: Int,
+    onClick: () -> Unit,
+) {
+    val colors = CodegTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (isSelected) colors.selectedBg else colors.textPrimary.copy(alpha = 0.055f))
+            .border(1.dp, if (isSelected) colors.selectedBorder else colors.hairline, shape)
+            .clickable(enabled = enabled) { onClick() }
+            .semantics { selected = isSelected }
+            .alpha(if (enabled) 1f else 0.55f)
+            .padding(horizontal = if (columns == 1) 12.dp else 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            fontSize = if (columns == 1) 13.sp else 12.sp,
+            color = if (isSelected) colors.textPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (busy) {
+            CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(14.dp))
+        } else if (isSelected) {
+            Icon(Icons.Rounded.Check, null, tint = colors.accent, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun renderModelChoiceGroups(
+    groups: List<AgentModelGroup>,
+    choices: List<ConfigOptionChoice>,
+    busy: Boolean,
+    locked: Boolean,
+    modelColumns: Int,
+    onSelect: (String) -> Unit,
+) {
+    val choicesById = choices.associateBy { it.value }
+    groups.forEach { group ->
+        val groupChoices = group.options.mapNotNull { option ->
+            choicesById[option.value]?.let { match -> option to match }
+        }
+        if (groupChoices.isEmpty()) return@forEach
+        group.name?.let { header ->
+            Text(header, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CodegTheme.colors.textTertiary)
+        }
+        // A single-model group should not render as a half-width cell just
+        // because the global preference is two columns.
+        val effectiveColumns = requestedModelColumns(modelColumns)
+            .coerceAtMost(groupChoices.size)
+        if (effectiveColumns == 1) {
+            OptionGroup {
+                groupChoices.forEachIndexed { index, pair ->
+                    if (index > 0) GroupDivider()
+                    val presentation = modelPresentation(pair.first, group)
+                    ModelOptionRow(
+                        title = presentation.shortLabel,
+                        rate = presentation.rate,
+                        isSelected = pair.second.selected,
+                        busy = busy && pair.second.selected,
+                        enabled = !busy && !locked,
+                        columns = 1,
+                        onClick = { onSelect(pair.second.value) },
+                    )
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                gridRows(groupChoices, effectiveColumns).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { pair ->
+                            val presentation = modelPresentation(pair.first, group)
+                            Box(Modifier.weight(1f)) {
+                                ModelOptionRow(
+                                    title = presentation.shortLabel,
+                                    rate = presentation.rate,
+                                    isSelected = pair.second.selected,
+                                    busy = busy && pair.second.selected,
+                                    enabled = !busy && !locked,
+                                    columns = effectiveColumns,
+                                    onClick = { onSelect(pair.second.value) },
+                                )
+                            }
+                        }
+                        repeat(effectiveColumns - row.size) { Box(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelOptionRow(
+    title: String,
+    rate: String?,
+    isSelected: Boolean,
+    busy: Boolean,
+    enabled: Boolean,
+    columns: Int,
+    onClick: () -> Unit,
+) {
+    val colors = CodegTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (isSelected) colors.selectedBg else Color.Transparent)
+            .clickable(enabled = enabled) { onClick() }
+            .semantics { selected = isSelected }
+            .alpha(if (enabled) 1f else 0.55f)
+            .padding(
+                horizontal = if (columns == 1) 14.dp else 9.dp,
+                vertical = if (columns == 1) 7.dp else 4.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            modifier = Modifier.weight(1f),
+            fontSize = if (columns == 1) 14.sp else 13.sp,
+            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        rate?.takeIf { it.isNotEmpty() }?.let {
+            Text(
+                it,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = if (isSelected) colors.accent else colors.textTertiary,
+                maxLines = 1,
+            )
+        }
+        if (busy) {
+            CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(16.dp))
+        } else if (isSelected) {
+            Icon(Icons.Rounded.CheckCircle, null, tint = colors.accent, modifier = Modifier.size(18.dp))
+        }
     }
 }
 

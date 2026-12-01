@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import app.codeg.android.MainActivity
 import app.codeg.android.R
@@ -97,15 +98,24 @@ class InteractiveNotifier @Inject constructor(
             ) { requests, settings, fgConv, fgApp ->
                 // One bad render (e.g. a SecurityException from a just-revoked
                 // permission) must not kill the process-lifetime collector.
+                // 批v200 (R1 🔴3): a silent catch made the P0 class completely
+                // mute AND undiagnosable — at least leave a trace.
                 try {
                     render(requests, settings.notifyInteractiveEnabled, fgConv, fgApp)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w(TAG, "interactive render failed: ${e.message}")
                 }
             }.collect()
         }
     }
 
-    /** Idempotent; called from [app.codeg.android.CodegApplication.onCreate]. */
+    /** Idempotent; called from [app.codeg.android.CodegApplication.onCreate].
+     *  批v179: every channel now pins lock-screen visibility to PUBLIC — the
+     *  builders already set it per-notification, but MIUI/HyperOS read the
+     *  CHANNEL-level knob for its 锁屏通知 sub-switch, and a channel created
+     *  without one shipped the silent default (the 锁屏通知不弹 root cause).
+     *  Channel settings are immutable after creation: this lands on fresh
+     *  installs and cleared-data reinstalls, not on upgraded channels. */
     fun ensureChannels() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // 批v161.3 R5: one wrapped context for BOTH names and descriptions —
@@ -122,15 +132,32 @@ class InteractiveNotifier @Inject constructor(
             // (No setSound — null keeps the channel's system default, the style
             // the two original channels shipped with.)
             enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
         val taskResults = NotificationChannel(
             CHANNEL_TASK_RESULTS,
             localized.getString(R.string.notif_channel_task_results),
-            // Second-tier semantics: the shade + sound, never heads-up.
+            // Second-tier semantics: the shade + sound, never heads-up. Now the
+            // "just the shade" fallback — heads-up rides the PRIORITY channel
+            // below (批v176; the system refuses importance upgrades on an
+            // existing channel, hence the new id).
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = localized.getString(R.string.notif_channel_task_results_desc)
             enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+        // 批v176: heads-up twin of task_results. Channels are immutable in
+        // importance once created, so "task finished" floating alerts get their
+        // own id instead of mutating the old channel.
+        val taskResultsPriority = NotificationChannel(
+            CHANNEL_TASK_RESULTS_PRIORITY,
+            localized.getString(R.string.notif_channel_task_results_priority),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = localized.getString(R.string.notif_channel_task_results_priority_desc)
+            enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
         val deviceEvents = NotificationChannel(
             CHANNEL_DEVICE_EVENTS,
@@ -139,6 +166,7 @@ class InteractiveNotifier @Inject constructor(
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = localized.getString(R.string.notif_channel_device_events_desc)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
         val keepAlive = NotificationChannel(
             CHANNEL_KEEPALIVE,
@@ -146,9 +174,12 @@ class InteractiveNotifier @Inject constructor(
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = localized.getString(R.string.notif_channel_keepalive_desc)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
         runCatching {
-            nm.createNotificationChannels(listOf(interactive, taskResults, deviceEvents, keepAlive))
+            nm.createNotificationChannels(
+                listOf(interactive, taskResults, taskResultsPriority, deviceEvents, keepAlive),
+            )
         }
     }
 
@@ -182,7 +213,14 @@ class InteractiveNotifier @Inject constructor(
                 }
                 return@forEach
             }
+            // 批v200 (R1 🔴3): log failures (revoked permission, deleted channel)
+            // instead of swallowing them — notify() can silently no-op.
+            // 批v200 (R8 🟠2): the P0 approval channel joins the shared health
+            // probe — it is the ONE channel whose silence hides an agent blocked
+            // on a permission/question, previously probed by nobody.
+            NotificationHealthProbe.probe(context, CHANNEL_INTERACTIVE)
             runCatching { nm.notify(id, buildNotification(items)) }
+                .onFailure { Log.w(TAG, "interactive notify failed: ${it.message}") }
             posted[groupKey] = id
         }
     }
@@ -245,8 +283,15 @@ class InteractiveNotifier @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "InteractiveNotifier"
+
         const val CHANNEL_INTERACTIVE = "interactive_requests"
         const val CHANNEL_TASK_RESULTS = "task_results"
+
+        /** 批v176: heads-up twin of [CHANNEL_TASK_RESULTS] — HIGH importance makes
+         *  "task finished" float as a banner. Separate id because the system
+         *  refuses to raise a channel's importance after creation. */
+        const val CHANNEL_TASK_RESULTS_PRIORITY = "task_results_priority"
         const val CHANNEL_DEVICE_EVENTS = "device_events"
         const val CHANNEL_KEEPALIVE = "service_keepalive"
 

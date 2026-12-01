@@ -84,6 +84,7 @@ import app.codeg.android.core.designsystem.component.InlineError
 import app.codeg.android.core.designsystem.component.LoadingView
 import app.codeg.android.core.designsystem.component.deviceBadgeColor
 import app.codeg.android.core.designsystem.component.sheetContentScrollLock
+import app.codeg.android.core.designsystem.theme.CodegMono
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.designsystem.theme.colorFromHex
 import app.codeg.android.core.model.ConversationSummary
@@ -122,6 +123,9 @@ fun SessionListScreen(
     onOpenAggregateRow: (serverId: String, conversationId: Int) -> Unit = { _, _ -> },
     onHandoffAggregate: (serverId: String, folderId: Int, reference: String) -> Unit = { _, _, _ -> },
     onManageProjects: () -> Unit = {},
+    /** 批v168: swipe bindings from Settings, already resolved to null ("off"). */
+    swipeLeft: SessionSwipeAction? = null,
+    swipeRight: SessionSwipeAction? = null,
     viewModel: SessionListViewModel = hiltViewModel(),
 ) {
     // Cross-device aggregate mode ("全部" + optional project filter) renders a
@@ -133,6 +137,8 @@ fun SessionListScreen(
             onOpenRow = onOpenAggregateRow,
             onHandoff = onHandoffAggregate,
             onManageProjects = onManageProjects,
+            swipeLeft = swipeLeft,
+            swipeRight = swipeRight,
         )
         return
     }
@@ -148,7 +154,7 @@ fun SessionListScreen(
     val displayStore = remember { viewModel.chatListDisplayStore }
     val display by remember(selectedId) {
         displayStore.display(selectedId ?: "")
-    }.collectAsState(initial = ChatListDisplayDefaults)
+    }.collectAsStateWithLifecycle(initialValue = ChatListDisplayDefaults)
     val scope = rememberCoroutineScope()
     // 批v162 P1: one subscription for the whole list; conversation ids are
     // server-local so the owning `selectedId` is part of every toggle.
@@ -166,6 +172,8 @@ fun SessionListScreen(
     var addToTarget by remember { mutableStateOf<Pair<String, ConversationSummary>?>(null) }
     val sessionProjects by viewModel.sessionProjects.collectAsStateWithLifecycle()
     val projectMembers by viewModel.projectMembers.collectAsStateWithLifecycle()
+    // 批v179: the 添加到项目 sheet's grid/order prefs (persisted through this VM).
+    val addToProjectPrefs by viewModel.addToProjectPrefs.collectAsStateWithLifecycle()
 
     // Hideable = folder sections only (Pinned is a transient override bucket; Other
     // holds orphans that would otherwise become unreachable from this list).
@@ -356,6 +364,8 @@ fun SessionListScreen(
                             refreshError = ui.error,
                             onRetry = viewModel::refresh,
                             onDismissError = viewModel::dismissError,
+                            swipeLeft = swipeLeft,
+                            swipeRight = swipeRight,
                         )
                     }
                 }
@@ -417,6 +427,10 @@ fun SessionListScreen(
             projects = sessionProjects,
             memberOf = projectMembers.filterValues { refs -> refs.any { it.key == ref.key } }.keys,
             memberCount = { project -> projectMembers[project.id]?.size ?: 0 },
+            columns = addToProjectPrefs.columns,
+            sort = addToProjectPrefs.sort,
+            onColumnsChange = viewModel::setAddToProjectColumns,
+            onSortChange = viewModel::setAddToProjectSort,
             onToggle = { projectId, member -> viewModel.toggleProjectMembership(projectId, ref, member) },
             onCreate = viewModel::createProject,
             onManage = {
@@ -452,6 +466,8 @@ private fun SessionList(
     refreshError: String?,
     onRetry: () -> Unit,
     onDismissError: () -> Unit,
+    swipeLeft: SessionSwipeAction?,
+    swipeRight: SessionSwipeAction?,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -511,6 +527,8 @@ private fun SessionList(
                                 boardMenu.toggle(sid, row.conversation.id, row.conversation.folderId)
                             }
                         },
+                        swipeLeftAction = swipeLeft,
+                        swipeRightAction = swipeRight,
                     )
                 }
             }
@@ -537,7 +555,8 @@ private fun sectionStyle(kind: SectionKind): SectionStyle {
     return when (kind) {
         SectionKind.Pinned -> SectionStyle(
             icon = Icons.Rounded.PushPin,
-            tint = colors.accent,
+            // 克制化：置顶组图标退中性色，accent 只留给本屏「新任务」主 CTA。
+            tint = colors.textSecondary,
             label = stringResource(R.string.sessions_pinned),
         )
         is SectionKind.Folder -> SectionStyle(
@@ -777,12 +796,16 @@ private fun AggregateChatsList(
     onOpenRow: (serverId: String, conversationId: Int) -> Unit,
     onHandoff: (serverId: String, folderId: Int, reference: String) -> Unit,
     onManageProjects: () -> Unit,
+    swipeLeft: SessionSwipeAction?,
+    swipeRight: SessionSwipeAction?,
 ) {
     val ui by viewModel.aggregateUi.collectAsStateWithLifecycle()
     val sections by viewModel.aggregateSections.collectAsStateWithLifecycle()
     val projects by viewModel.sessionProjects.collectAsStateWithLifecycle()
     val members by viewModel.projectMembers.collectAsStateWithLifecycle()
     val activeProjectId by viewModel.activeProjectId.collectAsStateWithLifecycle()
+    // 批v179: the 添加到项目 sheet's grid/order prefs (persisted through this VM).
+    val addToProjectPrefs by viewModel.addToProjectPrefs.collectAsStateWithLifecycle()
     // 批v154: multi-select device filter — a view filter, so toggling it never refetches.
     val hiddenDevices by viewModel.hiddenDevices.collectAsStateWithLifecycle()
     // 批v160: the project column of that filter sheet.
@@ -1078,6 +1101,8 @@ private fun AggregateChatsList(
                                                 item.row.conversation.folderId,
                                             )
                                         },
+                                        swipeLeftAction = swipeLeft,
+                                        swipeRightAction = swipeRight,
                                     )
                                 }
                             }
@@ -1116,6 +1141,10 @@ private fun AggregateChatsList(
             projects = projects,
             memberOf = members.filterValues { refs -> refs.any { it.key == ref.key } }.keys,
             memberCount = { project -> members[project.id]?.size ?: 0 },
+            columns = addToProjectPrefs.columns,
+            sort = addToProjectPrefs.sort,
+            onColumnsChange = viewModel::setAddToProjectColumns,
+            onSortChange = viewModel::setAddToProjectSort,
             onToggle = { projectId, member -> viewModel.toggleProjectMembership(projectId, ref, member) },
             onCreate = viewModel::createProject,
             onManage = {
@@ -1338,7 +1367,7 @@ private fun FilterCheckRow(
         badge?.let {
             Text(
                 it,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = CodegMono),
                 color = colors.textTertiary,
                 modifier = Modifier.padding(start = 4.dp),
             )
@@ -1346,7 +1375,7 @@ private fun FilterCheckRow(
     }
 }
 
-/** Pinned (accent, pushpin) or per-device (stable color dot + name) header. */
+/** Pinned (neutral pushpin) or per-device (stable color dot + name) header. */
 @Composable
 private fun AggregateHeader(
     section: AggregateSection,
@@ -1358,7 +1387,8 @@ private fun AggregateHeader(
     when (section.kind) {
         AggregateKind.PINNED -> CollapsibleSectionHeader(
             icon = Icons.Rounded.PushPin,
-            tint = colors.accent,
+            // 克制化：置顶组图标退中性色（与 sectionStyle(Pinned) 同口径）。
+            tint = colors.textSecondary,
             label = stringResource(R.string.sessions_pinned),
             count = section.count,
             collapsed = collapsed,

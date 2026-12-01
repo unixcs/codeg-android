@@ -108,11 +108,11 @@ fun PickerField(
         Icon(
             icon,
             contentDescription = null,
-            tint = if (enabled) colors.accent else colors.textTertiary,
+            tint = if (enabled) colors.textSecondary else colors.textTertiary,
             modifier = Modifier
                 .size(32.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(colors.accent.copy(alpha = 0.10f))
+                .background(colors.textPrimary.copy(alpha = 0.06f))
                 .padding(7.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -142,7 +142,8 @@ fun PickerField(
 /**
  * Vertical option list in a modal bottom sheet, with a search filter (§六:
  * 搜索 + 选中态). [options] are already resolved by the caller; empty renders
- * the "nothing available" line instead of a blank sheet.
+ * the "nothing available" line instead of a blank sheet. [footer] renders
+ * below the list (also when empty) — 批v178 device sheet's 管理设备 entry.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,6 +153,7 @@ fun OptionListSheet(
     selectedId: String?,
     onSelect: (PickerOption) -> Unit,
     onDismiss: () -> Unit,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val colors = CodegTheme.colors
     var query by rememberSaveable { mutableStateOf("") }
@@ -211,7 +213,7 @@ fun OptionListSheet(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) colors.accentDim else Color.Transparent)
+                                .background(if (selected) colors.selectedBg else Color.Transparent)
                                 .clickable { onSelect(option); onDismiss() }
                                 .padding(horizontal = 10.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -221,20 +223,24 @@ fun OptionListSheet(
                                     option.label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = colors.textPrimary,
+                                    color = if (selected) colors.selectedText else colors.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (option.note != null) {
-                                    Text(option.note, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(option.note, style = MaterialTheme.typography.labelSmall, color = if (selected) colors.selectedSubText else colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             if (selected) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.selectedText, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
+            }
+            footer?.let {
+                Spacer(Modifier.size(8.dp))
+                it()
             }
         }
     }
@@ -319,9 +325,13 @@ private fun ChipRowBase(
                 // Modifier.clickable 会绕过 48dp 触达保障）。
                 onClick = { onSelect(option.id) },
                 shape = RoundedCornerShape(999.dp),
-                color = if (selected) colors.accent else colors.bgElevated,
-                contentColor = if (selected) colors.onAccent else colors.textPrimary,
-                border = BorderStroke(1.dp, if (selected) colors.accent else colors.surfaceStroke),
+                // 批v170 克制化选中态 + 墨菲 R1 修正：0.10 浅灰底在浅色主题
+                // 只有 ~1.2:1，必须留文字色差兜底（选中 textPrimary / 未选中
+                // textSecondary，与 InsightKit.CapsuleChipRow 同口径），否则
+                // 设备/智能体选择器等于盲选。
+                color = if (selected) colors.selectedBg else colors.bgElevated,
+                contentColor = if (selected) colors.selectedText else colors.textSecondary,
+                border = BorderStroke(1.dp, if (selected) colors.selectedBorder else colors.hairline),
             ) {
                 Row(
                     Modifier.padding(horizontal = 12.dp, vertical = 7.dp),

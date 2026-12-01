@@ -1,5 +1,6 @@
 package app.codeg.android.feature.floatingball
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -30,7 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -145,13 +146,24 @@ fun FloatingBallHost(
     // Restore the persisted position once the container size is known. The ratio
     // form survives resolution / device changes; clamping keeps it on screen even
     // if the persisted pair came from a different aspect ratio.
+    // R11 #9: an ALREADY-restored ball re-clamps against the new size too — a
+    // fold posture change / split-screen resize can SHRINK the container under
+    // it, leaving the ball off-screen or pinned to a stale edge until the next
+    // drag. Identity clamps write the same value back (snapshot state skips
+    // equal writes), so an in-bounds ball is untouched and no loop starts.
     LaunchedEffect(posRatio, containerSize) {
-        if (pos == null && containerSize != IntSize.Zero && posRatio != null) {
+        if (containerSize == IntSize.Zero || posRatio == null) return@LaunchedEffect
+        val maxX = (containerSize.width - 1).coerceAtLeast(0)
+        val maxY = (containerSize.height - 1).coerceAtLeast(0)
+        val current = pos
+        if (current == null) {
             val (fx, fy) = posRatio
             pos = IntOffset(
-                (fx * containerSize.width).roundToInt().coerceIn(0, (containerSize.width - 1).coerceAtLeast(0)),
-                (fy * containerSize.height).roundToInt().coerceIn(0, (containerSize.height - 1).coerceAtLeast(0)),
+                (fx * containerSize.width).roundToInt().coerceIn(0, maxX),
+                (fy * containerSize.height).roundToInt().coerceIn(0, maxY),
             )
+        } else {
+            pos = IntOffset(current.x.coerceIn(0, maxX), current.y.coerceIn(0, maxY))
         }
     }
 
@@ -259,6 +271,12 @@ fun FloatingBallHost(
         // during the 120ms exit it would otherwise keep a full-screen hit
         // target over the ball and swallow the next tap.
         if (showPanel) {
+            // 批v200 (R11 #1): the panel is plain composition — Back used to
+            // fall through to the shell handler (switching tabs under the open
+            // panel) or, on the stack root, finish the Activity with the panel
+            // up. Composition order here is later than the shell's handler, so
+            // this registration wins while the panel shows.
+            BackHandler(enabled = showPanel) { showPanel = false }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -317,7 +335,7 @@ fun FloatingBallHost(
                         // 批v153（UX 审查）：首卡换全局新建会话——v151 专门做的
                         // 「选设备→选目录→自动跳会话」此前沉在「全部动作」目录里；
                         // 本机 composer 仍由会话页 FAB 与默认左滑手势承载。
-                        Triple("quickNewSession", R.string.workbench_new_session, R.string.ball_quick_new_session_global_note),
+                        Triple("quickNewSession", R.string.ball_quick_new_session, R.string.ball_quick_new_session_global_note),
                         Triple("quickIdea", R.string.ball_action_quick_idea, R.string.ball_quick_idea_note),
                         Triple("quickTask", R.string.ball_action_quick_task, R.string.ball_quick_task_note),
                         Triple("quickHandoff", R.string.ball_action_quick_handoff, R.string.ball_quick_handoff_note),
@@ -461,7 +479,7 @@ private fun quickPanelIcon(id: String): androidx.compose.ui.graphics.vector.Imag
     // 批v153（UX 审查）：首卡换全局新建会话（注册表见 MainShell「quickNewSession」）。
     "quickNewSession" -> Icons.Rounded.Add
     "quickIdea" -> Icons.Rounded.Lightbulb
-    "quickTask" -> Icons.Rounded.Assignment
+    "quickTask" -> Icons.AutoMirrored.Rounded.Assignment
     "quickHandoff" -> Icons.Rounded.SwapHoriz
     else -> Icons.Rounded.Bolt
 }
@@ -569,7 +587,11 @@ private fun Modifier.pointerInputBall(
                     // A second finger while the primary is down is ambiguous — abort
                     // the whole gesture without firing (stricter than the web's ignore).
                     if (event.changes.any { it.id != down.id && it.pressed }) {
+                        // 批v200 (R6 🟡7): same mid-drag persistence as the
+                        // consumed-release cancel below — capture before cancel().
+                        val wasDragging = classifier.isDragging
                         classifier.cancel()
+                        if (wasDragging) onDragEnd(getPos())
                         break
                     }
                     val main = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -580,7 +602,15 @@ private fun Modifier.pointerInputBall(
                         // consumed (how detectTapGestures spots it). A consumed
                         // release aborts without firing; a clean one finishes.
                         if (main.isConsumed) {
+                            // 批v200 (R6 🟡7): a system-cancelled release (来电,
+                            // 分屏) aborts here — but cancel() clears isDragging,
+                            // so capture first. A mid-drag cancel used to leave the
+                            // ball visually parked at the drag position while the
+                            // persistence callback never fired: next launch it
+                            // sprang back to the old spot.
+                            val wasDragging = classifier.isDragging
                             classifier.cancel()
+                            if (wasDragging) onDragEnd(getPos())
                         } else {
                             // Container-frame finger position at release: the ball
                             // has been moving under the finger, so re-derive the

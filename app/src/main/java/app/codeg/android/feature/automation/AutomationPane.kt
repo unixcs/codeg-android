@@ -393,7 +393,9 @@ private fun AutomationRow(
                         Icon(
                             Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(R.string.automation_run_now),
-                            tint = colors.accent,
+                            // 批v170 克制化：行内次级动作图标降灰，accent 留给
+                            // 屏内唯一主 CTA（新建/保存）。
+                            tint = colors.textSecondary,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -651,7 +653,9 @@ private fun AutomationEditorSheet(
                             onValueChange = { value -> viewModel.updateEditor { it.copy(prompt = value) } },
                             label = stringResource(R.string.automation_field_prompt),
                             minLines = 3,
-                            maxLines = 8,
+                            // 批v179: no maxLines cap — the editor column scrolls, so
+                            // a capped self-scrolling field double-scrolls and the
+                            // cursor snaps to the top on long prompts (批v121 病根).
                             trailingIcon = {
                                 IconButton(onClick = { fullscreenPrompt = true }) {
                                     Icon(

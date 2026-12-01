@@ -1,5 +1,10 @@
 package app.codeg.android.core.notify
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.data.TaskRow
 import app.codeg.android.core.data.TaskTransition
@@ -19,6 +24,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -57,7 +66,9 @@ data class DeviceDownEvent(
 @Singleton
 class TaskResultWatcher @Inject constructor(
     private val repository: ServerRepository,
+    private val dataStore: DataStore<Preferences>,
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
     private val supervisor = SupervisorJob()
     private val scope = kotlinx.coroutines.CoroutineScope(supervisor + Dispatchers.Default)
 
@@ -96,6 +107,38 @@ class TaskResultWatcher @Inject constructor(
     private var pollJob: Job? = null
     private val refCount = AtomicInteger(0)
 
+    /** 批v176: serializes [pollOnce] — the 30s loop and a [poke]-triggered
+     *  round can otherwise interleave mid-body and diff two rounds against the
+     *  SAME baseline (double-emitting one transition) or corrupt the
+     *  outage bookkeeping. Concurrency is mutual exclusion, not reordering. */
+    private val pollMutex = Mutex()
+
+    /** 批v176: the debounced poke job — active means a round is already due. */
+    private var pokeJob: Job? = null
+
+    /**
+     * 批v176: WS push (`task://changed` on the firehose) → an immediate poll
+     * instead of waiting up to [POLL_INTERVAL_MS] for the next tick. Debounced:
+     * a burst of pushes (every task status flip fires one) collapses into one
+     * round per debounce window; [pollOnce] diffs against the baseline, so
+     * redundant rounds emit nothing. Safe to call from any thread / while the
+     * loop is stopped (a poke before start just does one standalone round).
+     */
+    @Synchronized
+    fun poke() {
+        if (pokeJob?.isActive == true) return
+        pokeJob = scope.launch {
+            kotlinx.coroutines.delay(POKE_DEBOUNCE_MS)
+            try {
+                pollOnce()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Same tolerance as the loop: one bad round must not kill the poke path.
+            }
+        }
+    }
+
     /** Idempotent: N holders share one running watcher. The @Synchronized
      *  closes the check-then-act race (批v161.3 R2): two start()s (or a
      *  start/stop pair) interleaving on the refcount could launch two loops or
@@ -113,6 +156,9 @@ class TaskResultWatcher @Inject constructor(
         if (n < 0) { refCount.set(0); return }
         pollJob?.cancel()
         pollJob = null
+        // A pending poke would relaunch a poll into a stopped watcher.
+        pokeJob?.cancel()
+        pokeJob = null
     }
 
     private suspend fun pollLoop() {
@@ -128,9 +174,20 @@ class TaskResultWatcher @Inject constructor(
         }
     }
 
-    private suspend fun pollOnce() {
+    /** 批v176: the loop and [poke] both funnel here; the mutex keeps their
+     *  rounds from interleaving (see the field kdoc). */
+    private suspend fun pollOnce() = pollMutex.withLock { pollOnceLocked() }
+
+    private suspend fun pollOnceLocked() {
+        restoreBaselineOnce()
+        // 批v200 (R10 #2): the NOTIFICATION layer follows `visible` only. The old
+        // `includeInAll` filter made 「全部中跳过」 silently kill task-result and
+        // device-down alerts for that device — a global background notifier is
+        // not an aggregate feed, and the contract (ServerProfile.includeInAll)
+        // only promises aggregate-UI opt-out. InteractiveRequestWatcher and
+        // GlobalEventWatcher already filter `visible` alone.
         val profiles = repository.profiles.first()
-            .filter { it.visible && it.includeInAll }
+            .filter { it.visible }
         // Nothing aggregated → nothing to watch, and nothing may be misreported.
         if (profiles.isEmpty()) return
         val liveIds = profiles.map { it.id }.toSet()
@@ -187,13 +244,66 @@ class TaskResultWatcher @Inject constructor(
         knownOk.addAll(successes.keys)
 
         val previous = baseline
-        baseline = taskBaseline(rows)
+        val next = taskBaseline(rows)
+        // 批v200 (R1 🟠4): persist BEFORE the emit — a crash in the microsecond
+        // gap between the two loses the notification, but can never replay it
+        // (an emit-then-persist order would duplicate on the next cold start).
+        if (previous != next) persistBaseline(next)
+        baseline = next
         taskTransitions(previous, rows).forEach { _taskTransitions.tryEmit(it) }
+    }
+
+    /** 批v200 (R1 🟠4): the diff baseline was MEMORY-ONLY — a killed process
+     *  rebuilt it empty on the first round back, silently absorbing every task
+     *  that finished during the death window (the overnight-LMK variant of
+     *  "任务执行完收不到通知"). Persist per round, restore once per process:
+     *  the cold-start round then diffs like any live round and replays gap
+     *  completions. Restored keys only ENABLE diffs (taskTransitions skips
+     *  unknown previous keys), so nothing spams on restore. A baseline older
+     *  than [BASELINE_STALE_MS] still cold-starts — week-old completions
+     *  must not fire on the first open after days of disuse. */
+    @Volatile
+    private var baselineRestored = false
+
+    private suspend fun restoreBaselineOnce() {
+        if (baselineRestored) return
+        baselineRestored = true
+        try {
+            val prefs = dataStore.data.first()
+            val raw = prefs[BASELINE_KEY] ?: return
+            val at = prefs[BASELINE_AT_KEY] ?: return
+            if (System.currentTimeMillis() - at > BASELINE_STALE_MS) return
+            val restored = runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull() ?: return
+            baseline = restored
+        } catch (_: Exception) {
+            // A failed restore just means cold start — never kill the poll.
+        }
+    }
+
+    private suspend fun persistBaseline(map: Map<String, String>) {
+        try {
+            dataStore.edit { prefs ->
+                prefs[BASELINE_KEY] = json.encodeToString(map)
+                prefs[BASELINE_AT_KEY] = System.currentTimeMillis()
+            }
+        } catch (_: Exception) {
+            // Best-effort: an unwritable baseline degrades to memory-only behavior.
+        }
     }
 
     companion object {
         /** Same cadence as [app.codeg.android.core.data.InteractiveRequestWatcher]
          *  — the two polls ride the same 30s heartbeat. */
         const val POLL_INTERVAL_MS = 30_000L
+
+        /** 批v176: poke debounce — pushes inside this window collapse into one
+         *  extra round; anything slower falls through to the regular tick. */
+        const val POKE_DEBOUNCE_MS = 1_000L
+
+        /** 批v200 (R1 🟠4): persisted diff baseline — covers overnight process
+         *  deaths; a baseline older than this cold-starts silently. */
+        const val BASELINE_STALE_MS = 24 * 60 * 60 * 1000L
+        private val BASELINE_KEY = stringPreferencesKey("task_baseline_v1")
+        private val BASELINE_AT_KEY = longPreferencesKey("task_baseline_at_v1")
     }
 }

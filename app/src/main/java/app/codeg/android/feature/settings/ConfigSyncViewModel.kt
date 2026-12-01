@@ -129,11 +129,35 @@ class ConfigSyncViewModel @Inject constructor(
                     if (parsed.format != "codeg-mobile-config" || parsed.schema_version != 1) {
                         throw ConfigSyncException("不支持的数据格式")
                     }
+                    // R14: server_id lands in the Servers editor nav route
+                    // (MainShell) and as a profile id everywhere — a hand-crafted
+                    // envelope used to be able to smuggle route metacharacters
+                    // (%&?=/) or control chars through the preview (which does
+                    // not even display the id). Constrain to the charset the app
+                    // itself generates (UUID ⊂ this); name gets a length bound so
+                    // a 100KB string can't park itself in Compose Text.
+                    val idPattern = Regex("[A-Za-z0-9._-]{1,64}")
                     parsed.servers.forEach { s ->
                         require(s.server_id.isNotBlank() && s.base_url.isNotBlank() && s.token.isNotBlank()) { "缺少必要字段" }
+                        require(idPattern.matches(s.server_id)) { "server_id 含非法字符" }
+                        require(s.name.length <= 64) { "设备名过长" }
                     }
                     if (parsed.servers.size > 200) throw ConfigSyncException("设备数量超出限制")
-                    parsed
+                    // R14: same door the manual editor uses — normalize (scheme
+                    // default, /api strip) and require http(s), so an imported
+                    // host:8080 or file:// URL fails here with a clear message
+                    // instead of an obscure scheme error at request time. Also
+                    // dedupe by server_id: duplicates made toggleUse flip two
+                    // rows together and applied-count double-report.
+                    parsed.copy(servers = parsed.servers
+                        .map { s ->
+                            val url = app.codeg.android.core.network.CodegClient.normalizeBaseUrl(s.base_url)
+                            require(url.startsWith("http://") || url.startsWith("https://")) {
+                                "base_url 必须是 http(s) 地址"
+                            }
+                            s.copy(base_url = url)
+                        }
+                        .distinctBy { it.server_id })
                 }
                 val locals = repository.profiles.first().associateBy { it.id }
                 _ui.value = _ui.value.copy(
@@ -185,7 +209,7 @@ class ConfigSyncViewModel @Inject constructor(
                         app.codeg.android.core.datastore.ServerProfile(
                             id = c.payload.server_id,
                             name = c.payload.name,
-                            baseUrl = c.payload.base_url,
+                            baseUrl = c.payload.base_url, // R14: already normalized + scheme-checked at preview
                             visible = c.payload.visible,
                             includeInAll = c.payload.include_in_all,
                         ),

@@ -50,6 +50,17 @@ class KeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
+    override fun onTimeout(startId: Int) {
+        // Android 15+ (API 35) enforces a ~6h/day budget on dataSync foreground
+        // services; when it runs out the system grants this callback before
+        // force-stopping the whole app. Dying gracefully keeps the process (and
+        // with it every watcher and the in-app alert path) instead of crashing
+        // with ForegroundServiceDidNotStopInTimeException — losing the FGS
+        // protection for the rest of the day is the sane degradation, and the
+        // budget resets at midnight.
+        stopSelf()
+    }
+
     override fun onDestroy() {
         watcher.stop()
         super.onDestroy()

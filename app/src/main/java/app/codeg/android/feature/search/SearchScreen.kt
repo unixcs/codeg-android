@@ -51,13 +51,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.codeg.android.R
 import app.codeg.android.core.data.DeviceLoad
 import app.codeg.android.core.data.DeviceLoadStatus
+import app.codeg.android.core.datastore.SessionRef
 import app.codeg.android.core.model.ConversationSummary
 import app.codeg.android.core.designsystem.component.EmptyState
 import app.codeg.android.core.designsystem.component.InlineError
 import app.codeg.android.core.designsystem.theme.CodegTheme
+import app.codeg.android.feature.sessions.AddToProjectSheet
 import app.codeg.android.feature.sessions.SessionDeleteDialog
 import app.codeg.android.feature.sessions.SessionRenameDialog
 import app.codeg.android.feature.sessions.SessionRow
+import app.codeg.android.feature.sessions.SessionSwipeAction
 import app.codeg.android.feature.sessions.rememberBoardTrackMenu
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,20 +68,43 @@ import app.codeg.android.feature.sessions.rememberBoardTrackMenu
 fun SearchScreen(
     onOpenConversation: (Int) -> Unit,
     // 批v151 All mode: the device bar's 全部 chip enters the aggregate fan-out.
-    // Rows render merged hits with their owning device; pin/rename/delete are
-    // withheld (server-local ids must not be mutated from the merged list) and a
-    // row open rides the owning-device handoff, exactly like the Chats aggregate.
+    // Rows render merged hits with their owning device; a row open rides the
+    // owning-device handoff, exactly like the Chats aggregate.
+    // 批v174 P3: the merged rows' actions are no longer withheld — every callback
+    // routes to the row's OWNING device via the VM's At() trio.
     allMode: Boolean = false,
     onOpenAggregateRow: (serverId: String, conversationId: Int) -> Unit = { _, id -> onOpenConversation(id) },
+    /** 批v168: swipe bindings from Settings, already resolved to null ("off").
+     *  Each direction resolves against the row's own callbacks (all present
+     *  since 批v174 P3), so the settings bindings act on both modes. */
+    swipeLeft: SessionSwipeAction? = null,
+    swipeRight: SessionSwipeAction? = null,
+    // 批v174 P3: the row menu now carries the full 7-item catalog like the Chats
+    // rows — 「添加到会话」 hands the reference to a NEW task on the owning device
+    // (same single-flight dance as the Chats aggregate), and the project sheet's
+    // 管理 jump routes to the real destination.
+    onHandoff: (serverId: String, folderId: Int, reference: String) -> Unit = { _, _, _ -> },
+    onManageProjects: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val recent by viewModel.recent.collectAsStateWithLifecycle()
+    // 批v174 P3: project passthroughs for the 添加到项目 sheet.
+    val projects by viewModel.sessionProjects.collectAsStateWithLifecycle()
+    val members by viewModel.projectMembers.collectAsStateWithLifecycle()
+    // 批v179: the sheet's grid/order prefs (persisted through this VM).
+    val addToProjectPrefs by viewModel.addToProjectPrefs.collectAsStateWithLifecycle()
     // Keyed on the owning device: a floating-ball device switch while a dialog is
     // open must discard it — the held id is server-local and would hit the wrong device.
-    var pendingDelete by remember(ui.serverId) { mutableStateOf<ConversationSummary?>(null) }
-    var pendingRename by remember(ui.serverId) { mutableStateOf<ConversationSummary?>(null) }
+    // 批v174 P3: the held pair carries its own serverId now, so both modes' dialogs
+    // route through the same At() actions; the remember key stays as a belt-and-braces
+    // discard on a device switch.
+    var pendingDelete by remember(ui.serverId) { mutableStateOf<Pair<String, ConversationSummary>?>(null) }
+    var pendingRename by remember(ui.serverId) { mutableStateOf<Pair<String, ConversationSummary>?>(null) }
+    // 批v174 P3: 添加到项目 target — (owning device, conversation), same shape
+    // as the Chats screen's.
+    var addToTarget by remember(ui.serverId) { mutableStateOf<Pair<String, ConversationSummary>?>(null) }
     // 批v162 P1: 「加入任务板」 from a search hit — the fastest path for an old
     // session the user just found by name.
     val boardMenu = rememberBoardTrackMenu()
@@ -214,6 +240,13 @@ fun SearchScreen(
                             if (failed.isNotEmpty()) {
                                 UnreachableDevicesBanner(failed)
                             }
+                            // 批v174 P3(审查必修): a row-action failure shows as a
+                            // dismissable banner — the full-screen error gate reads
+                            // `error`, which the aggregate round never writes; letting
+                            // action failures land there would wipe the merged list.
+                            ui.actionError?.let {
+                                ActionErrorBanner(it, onDismiss = viewModel::dismissActionError)
+                            }
                             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                                 items(ui.allResults, key = { "${it.serverId}:${it.conversation.id}" }) { hit ->
                                     SessionRow(
@@ -224,32 +257,53 @@ fun SearchScreen(
                                         // no per-device label map; the owning device name
                                         // is the identity that matters here.
                                         folderName = null,
-                                        onTogglePin = null,
-                                        onDelete = null,
-                                        onRename = null,
+                                        // 批v174 P3: the merged list no longer withholds
+                                        // actions — every callback routes to the row's
+                                        // OWNING device (ids are server-local, the At()
+                                        // trio resolves the right client per row).
+                                        onTogglePin = { viewModel.setPinnedAt(hit.serverId, hit.conversation, !hit.conversation.isPinned) },
+                                        onHandoff = { ref -> onHandoff(hit.serverId, hit.conversation.folderId, ref) },
+                                        onDelete = { pendingDelete = hit.serverId to hit.conversation },
+                                        onAddToProject = { addToTarget = hit.serverId to hit.conversation },
+                                        onRename = { pendingRename = hit.serverId to hit.conversation },
                                         serverName = hit.serverName,
                                         onBoard = boardMenu.isOnBoard(hit.serverId, hit.conversation.id),
                                         onToggleBoard = {
                                             boardMenu.toggle(hit.serverId, hit.conversation.id, hit.conversation.folderId)
                                         },
+                                        swipeLeftAction = swipeLeft,
+                                        swipeRightAction = swipeRight,
                                     )
                                 }
                             }
                         }
                     } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                        // 批v174 P3(审查必修): same banner slot as the All branch —
+                        // single rows route through the same At() trio now.
+                        ui.actionError?.let {
+                            item(key = "action-error") { ActionErrorBanner(it, onDismiss = viewModel::dismissActionError) }
+                        }
                         items(ui.results, key = { it.id }) { c ->
+                            // 批v174 P3: the dialogs and the project sheet hold the
+                            // owning device too (ui.serverId can be null only while
+                            // no device is selected — then there are no rows anyway).
+                            val sid = ui.serverId
                             SessionRow(
                                 c,
                                 onClick = { viewModel.submit(); onOpenConversation(c.id) },
                                 modifier = Modifier.animateItem(),
                                 folderName = ui.folderNames[c.folderId],
-                                onTogglePin = { viewModel.setPinned(c, !c.isPinned) },
-                                onDelete = { pendingDelete = c },
-                                onRename = { pendingRename = c },
+                                onTogglePin = sid?.let { s -> { viewModel.setPinnedAt(s, c, !c.isPinned) } },
+                                onHandoff = sid?.let { s -> { ref -> onHandoff(s, c.folderId, ref) } },
+                                onDelete = sid?.let { s -> { pendingDelete = s to c } },
+                                onAddToProject = sid?.let { s -> { addToTarget = s to c } },
+                                onRename = sid?.let { s -> { pendingRename = s to c } },
                                 onBoard = boardMenu.isOnBoard(ui.serverId.orEmpty(), c.id),
-                                onToggleBoard = ui.serverId?.let { sid ->
-                                    { boardMenu.toggle(sid, c.id, c.folderId) }
+                                onToggleBoard = ui.serverId?.let { sid2 ->
+                                    { boardMenu.toggle(sid2, c.id, c.folderId) }
                                 },
+                                swipeLeftAction = swipeLeft,
+                                swipeRightAction = swipeRight,
                             )
                         }
                     }
@@ -258,24 +312,48 @@ fun SearchScreen(
         }
     }
 
-    pendingDelete?.let { conversation ->
+    // 批v174 P3: both modes' dialogs route through the same At() actions — the
+    // held pair names the OWNING device, so no mode fork at the confirm site.
+    pendingDelete?.let { (serverId, conversation) ->
         SessionDeleteDialog(
             onConfirm = {
-                viewModel.delete(conversation)
+                viewModel.deleteAt(serverId, conversation)
                 pendingDelete = null
             },
             onDismiss = { pendingDelete = null },
         )
     }
 
-    pendingRename?.let { conversation ->
+    pendingRename?.let { (serverId, conversation) ->
         SessionRenameDialog(
             initialTitle = conversation.trimmedTitle.orEmpty(),
             onConfirm = { title ->
-                viewModel.rename(conversation, title)
+                viewModel.renameAt(serverId, conversation, title)
                 pendingRename = null
             },
             onDismiss = { pendingRename = null },
+        )
+    }
+
+    // 批v174 P3: the 添加到项目 sheet — same wiring as the Chats screen's.
+    addToTarget?.let { (serverId, conversation) ->
+        val ref = SessionRef(serverId, conversation.id)
+        AddToProjectSheet(
+            targetTitle = conversation.trimmedTitle ?: "#${conversation.id}",
+            projects = projects,
+            memberOf = members.filterValues { refs -> refs.any { it.key == ref.key } }.keys,
+            memberCount = { project -> members[project.id]?.size ?: 0 },
+            columns = addToProjectPrefs.columns,
+            sort = addToProjectPrefs.sort,
+            onColumnsChange = viewModel::setAddToProjectColumns,
+            onSortChange = viewModel::setAddToProjectSort,
+            onToggle = { projectId, member -> viewModel.toggleProjectMembership(projectId, ref, member) },
+            onCreate = viewModel::createProject,
+            onManage = {
+                addToTarget = null
+                onManageProjects()
+            },
+            onDismiss = { addToTarget = null },
         )
     }
 }
@@ -293,6 +371,30 @@ private fun UnreachableDevicesBanner(failed: List<DeviceLoad>) {
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
+}
+
+/** 批v174 P3(审查必修): row-action failure banner — dismissable, list stays on
+ *  screen (Chats-aggregate parity: the row itself carries the optimistic revert). */
+@Composable
+private fun ActionErrorBanner(message: String, onDismiss: () -> Unit) {
+    val colors = CodegTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            message,
+            fontSize = 12.sp,
+            color = colors.warning,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+            // 批v175 审查: the banner's only dismissal needs a name — TalkBack read
+            // "unlabeled" and the user couldn't close the error.
+            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_close), tint = colors.textTertiary, modifier = Modifier.size(16.dp))
+        }
+    }
 }
 
 @Composable

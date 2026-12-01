@@ -9,6 +9,11 @@ import androidx.lifecycle.viewModelScope
 import app.codeg.android.R
 import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.data.isLiveFresh
+import app.codeg.android.core.datastore.AppSettings
+import app.codeg.android.core.datastore.AppSettingsStore
+import app.codeg.android.core.datastore.CommonDirsStore
+import app.codeg.android.core.datastore.ServerCommonDir
+import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.model.FolderDetail
 import app.codeg.android.core.model.GitBranchList
 import app.codeg.android.core.model.GitCredentials
@@ -25,9 +30,13 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -38,14 +47,61 @@ import javax.inject.Inject
 @HiltViewModel
 class ProjectDetailViewModel @Inject constructor(
     private val repository: ServerRepository,
+    private val commonDirsStore: CommonDirsStore,
+    private val appSettingsStore: AppSettingsStore,
     savedStateHandle: SavedStateHandle,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
+    // 批v176: folderId=-1 + optional path/serverId route args → ephemeral browse
+    // mode (arbitrary path, no workspace registration). Plain "project/{id}" keeps
+    // folderId>0 and behaves exactly as before.
     private val folderId: Int = savedStateHandle.get<Int>("folderId") ?: -1
+    private val routePath: String? = savedStateHandle.get<String>("path")?.takeIf { it.isNotBlank() }
+    private val routeServerId: String? = savedStateHandle.get<String>("serverId")?.takeIf { it.isNotBlank() }
 
     private val _ui = MutableStateFlow(ProjectDetailState(loading = true))
     val ui: StateFlow<ProjectDetailState> = _ui.asStateFlow()
+
+    /** 批v183-C: the Files tab's (drill-down browser) sort mode, persisted
+     *  through [AppSettingsStore]; the ephemeral tree reads the same pref via
+     *  its own VM. */
+    val fileSortMode: StateFlow<String> = appSettingsStore.settings
+        .map { it.fileSortMode }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings.DEFAULT_FILE_SORT_MODE)
+
+    /** 批v183-C: persist the Files tab's sort pick. */
+    fun setFileSortMode(mode: String) {
+        viewModelScope.launch { appSettingsStore.setFileSortMode(mode) }
+    }
+
+    /** 批v194: the Files tab's sort direction (pairs with [fileSortMode]). */
+    val fileSortDesc: StateFlow<Boolean> = appSettingsStore.settings
+        .map { it.fileSortDesc }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** 批v194: persist the Files tab's sort direction. */
+    fun setFileSortDesc(desc: Boolean) {
+        viewModelScope.launch { appSettingsStore.setFileSortDesc(desc) }
+    }
+
+    /** Per-device pinned dirs driving the jump menu (empty ⇒ built-in defaults). */
+    private val _commonDirs = MutableStateFlow<List<ServerCommonDir>>(emptyList())
+    val commonDirs: StateFlow<List<ServerCommonDir>> = _commonDirs.asStateFlow()
+    private var dirsJob: kotlinx.coroutines.Job? = null
+
+    /** Devices for the jump menu's switch section (batch v176 stage 4). */
+    val profiles: StateFlow<List<ServerProfile>> =
+        repository.profiles.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Device-switch landing page (folderId=-1, no path, explicit serverId): the
+     * ⋯ menu auto-opens on first load so the user immediately sees that device's
+     * quick-picks instead of a bare home listing.
+     */
+    val autoOpenMenu: Boolean = folderId <= 0 && routePath == null && routeServerId != null
 
     init { load() }
 
@@ -53,25 +109,67 @@ class ProjectDetailViewModel @Inject constructor(
         _ui.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val profile = repository.selectedProfile.first() ?: throw IllegalStateException("No server selected")
+                // An explicit route serverId pins this page to that device (deep
+                // links, jump menu); if it no longer exists fall back to the global
+                // selection instead of dead-ending.
+                val profile = routeServerId?.let { sid ->
+                    repository.profiles.first().firstOrNull { it.id == sid }
+                } ?: repository.selectedProfile.first() ?: throw IllegalStateException("No server selected")
                 val client = repository.client(profile) ?: throw IllegalStateException("Missing token for this server")
-                val folders = client.listFolders()
-                val folder = folders.firstOrNull { it.id == folderId }
-                    ?: throw IllegalStateException("Folder not found")
-                val conversations = runCatching { client.listConversations(folderIds = listOf(folderId)) }.getOrDefault(emptyList())
-                // Prefer the live branch (the folder list often omits gitBranch); null for non-git dirs.
-                val liveBranch = folder.gitBranch ?: runCatching { client.getGitBranch(folder.path) }.getOrNull()
-                _ui.update {
-                    it.copy(
-                        loading = false,
-                        folder = folder,
-                        client = client,
-                        branch = liveBranch,
-                        // R2D#2: freshness-gated running count (power-off corpse
-                        // must not sit in the header's 运行中 forever).
-                        runningCount = conversations.count { c -> c.isLiveFresh() },
-                        sessionCount = conversations.size,
-                    )
+                dirsJob?.cancel()
+                // 批v176 R2: drop the previous device's pinned dirs immediately —
+                // the new collector's first emission can lag a frame, and a
+                // device switch must never offer A's dirs while browsing B.
+                _commonDirs.value = emptyList()
+                dirsJob = viewModelScope.launch {
+                    commonDirsStore.dirsFor(profile.id).collect { _commonDirs.value = it }
+                }
+                if (folderId > 0) {
+                    val folders = client.listFolders()
+                    val folder = folders.firstOrNull { it.id == folderId }
+                        ?: throw IllegalStateException("Folder not found")
+                    val conversations = runCatching { client.listConversations(folderIds = listOf(folderId)) }.getOrDefault(emptyList())
+                    // Prefer the live branch (the folder list often omits gitBranch); null for non-git dirs.
+                    val liveBranch = folder.gitBranch ?: runCatching { client.getGitBranch(folder.path) }.getOrNull()
+                    _ui.update {
+                        it.copy(
+                            loading = false,
+                            folder = folder,
+                            client = client,
+                            profile = profile,
+                            branch = liveBranch,
+                            // R2D#2: freshness-gated running count (power-off corpse
+                            // must not sit in the header's 运行中 forever).
+                            runningCount = conversations.count { c -> c.isLiveFresh() },
+                            sessionCount = conversations.size,
+                            browsePath = null,
+                            home = null,
+                            folders = folders,
+                        )
+                    }
+                } else {
+                    // Ephemeral mode: browse [routePath] (or the device home) without
+                    // registering anything. A failed home lookup surfaces as the
+                    // explicit error + retry — never a silent fallback. The device's
+                    // folder list feeds the jump menu's quick-picks (best-effort:
+                    // the browse itself doesn't depend on it).
+                    val folders = runCatching { client.listFolders() }.getOrDefault(emptyList())
+                    val home = runCatching { client.getHomeDirectory() }.getOrNull()
+                    val browsePath = routePath ?: home ?: throw IllegalStateException("No home directory")
+                    _ui.update {
+                        it.copy(
+                            loading = false,
+                            folder = null,
+                            client = client,
+                            profile = profile,
+                            branch = null,
+                            runningCount = 0,
+                            sessionCount = 0,
+                            browsePath = browsePath,
+                            home = home,
+                            folders = folders,
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -122,6 +220,18 @@ class ProjectDetailViewModel @Inject constructor(
     private val client: CodegClient? get() = _ui.value.client
     private val repoPath: String? get() = _ui.value.folder?.path
 
+    /** 批v200 (R3 F2): the cached client captured its bearer at construction, and a
+     *  rotated/revoked token 401s forever until it is rebuilt (token edits never emit
+     *  on the profile flow). Re-resolve from the repository — [ServerRepository.client]
+     *  re-reads the keystore on every call — so the next tab-level op carries the
+     *  current token. Mirror of SearchViewModel's Unauthorized handling. */
+    private suspend fun reResolveClient() {
+        val p = _ui.value.profile ?: return
+        repository.client(p)?.let { fresh ->
+            _ui.update { it.copy(client = fresh) }
+        }
+    }
+
     private var credentialDeferred: CompletableDeferred<GitCredentialOutcome?>? = null
     private var promptSeq = 0L
 
@@ -133,8 +243,13 @@ class ProjectDetailViewModel @Inject constructor(
     suspend fun gitCommit(message: String, files: List<String>) {
         val c = client ?: throw IllegalStateException("No connection")
         val path = repoPath ?: throw IllegalStateException("No folder")
-        val result = c.gitCommit(path, message, files, folderId = _ui.value.folder?.id)
-        setBanner(GitBannerKind.SUCCESS, quantity(R.plurals.git_committed, result.committedFiles))
+        try {
+            val result = c.gitCommit(path, message, files, folderId = _ui.value.folder?.id)
+            setBanner(GitBannerKind.SUCCESS, quantity(R.plurals.git_committed, result.committedFiles))
+        } catch (e: ApiError.Unauthorized) {
+            reResolveClient()
+            throw e
+        }
         didMutate()
     }
 
@@ -236,6 +351,10 @@ class ProjectDetailViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiError) {
+                // 批v200 (R3 F2): a bearer-level 401 (Unauthorized) is NOT a git-remote
+                // auth failure — re-resolve the client so the next op uses the current
+                // token instead of 401ing forever on the cached one.
+                if (e is ApiError.Unauthorized) reResolveClient()
                 // On cancel, withCredentialRetry rethrows the auth error — surface it
                 // calmly (a warning, no reload) rather than as a red failure.
                 val kind = if (e.isAuthFailure) GitBannerKind.WARNING else GitBannerKind.ERROR
@@ -347,6 +466,14 @@ data class ProjectDetailState(
     val loading: Boolean = false,
     val folder: FolderDetail? = null,
     val client: CodegClient? = null,
+    /** Device this page is bound to (route serverId, or the global selection). */
+    val profile: ServerProfile? = null,
+    /** Ephemeral browse root (批v176): non-null = arbitrary-path mode, Files tab only. */
+    val browsePath: String? = null,
+    /** Device home (best-effort): feeds the jump menu's default 家目录 entry. */
+    val home: String? = null,
+    /** Device's registered folders — the jump menu's quick-picks in ephemeral mode. */
+    val folders: List<FolderDetail> = emptyList(),
     val branch: String? = null,
     val runningCount: Int = 0,
     val sessionCount: Int = 0,

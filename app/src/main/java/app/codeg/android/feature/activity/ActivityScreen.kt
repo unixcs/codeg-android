@@ -1,28 +1,42 @@
 package app.codeg.android.feature.activity
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -36,10 +50,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,17 +63,21 @@ import app.codeg.android.R
 import app.codeg.android.core.data.FocusItem
 import app.codeg.android.core.data.PendingInteraction
 import app.codeg.android.core.data.TaskSegment
+import app.codeg.android.core.datastore.ACTIVITY_WINDOW_HOURS_CHOICES
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.datastore.SessionRef
 import app.codeg.android.core.designsystem.component.EmptyState
 import app.codeg.android.core.designsystem.component.InlineError
 import app.codeg.android.core.designsystem.component.LoadingView
+import app.codeg.android.core.designsystem.component.OptionListSheet
+import app.codeg.android.core.designsystem.component.PickerOption
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.feature.sessions.AddToProjectSheet
 import app.codeg.android.feature.sessions.CollapsibleSectionHeader
 import app.codeg.android.feature.sessions.SessionDeleteDialog
 import app.codeg.android.feature.sessions.SessionRenameDialog
 import app.codeg.android.feature.sessions.SessionRow
+import app.codeg.android.feature.sessions.SessionSwipeAction
 import app.codeg.android.feature.sessions.rememberBoardTrackMenu
 import java.time.Instant
 
@@ -85,11 +105,8 @@ fun ActivityScreen(
     // 批v150 工作台：快捷入口 + 聚合会话一键直达 + 任务板跳转。onOpenAllChats
     // 先置 chatsAll 再 push（聚合不变量在 push 面上认 chatsAll）。
     onOpenAllChats: () -> Unit = {},
-    onOpenFolders: () -> Unit = {},
-    onOpenSearch: () -> Unit = {},
-    onOpenNewSession: () -> Unit = {},
-    // 批v153: 快捷行的「创建任务」卡直达球的快速任务 sheet。
-    onQuickTask: () -> Unit = {},
+    quickCards: List<String> = emptyList(),
+    onQuickAction: (String) -> Unit = {},
     // 批v152: the stat cards jump into a SPECIFIC task-board segment (running /
     // needs-you); the shell routes the request through ServerRepository.
     onOpenTasks: (TaskSegment) -> Unit = {},
@@ -99,6 +116,9 @@ fun ActivityScreen(
     // 批v163（舰队 M2，Q3）：琥珀区「自动化失败」行 → 任务板自动化段。
     onOpenAutomations: () -> Unit = {},
     onOpenUsage: () -> Unit = {},
+    /** 批v168: swipe bindings from Settings, already resolved to null ("off"). */
+    swipeLeft: SessionSwipeAction? = null,
+    swipeRight: SessionSwipeAction? = null,
     viewModel: ActivityViewModel = hiltViewModel(),
     workbench: WorkbenchViewModel = hiltViewModel(),
 ) {
@@ -107,6 +127,19 @@ fun ActivityScreen(
     val projects by viewModel.sessionProjects.collectAsStateWithLifecycle()
     val members by viewModel.projectMembers.collectAsStateWithLifecycle()
     val activeProjectId by viewModel.activeProjectId.collectAsStateWithLifecycle()
+    // 批v179: the 添加到项目 sheet's grid/order prefs (persisted through this VM).
+    val addToProjectPrefs by viewModel.addToProjectPrefs.collectAsStateWithLifecycle()
+    // 批v179: the RECENT group's window + 未读-only filter (header chip + card).
+    val filterPrefs by viewModel.activityFilterPrefs.collectAsStateWithLifecycle()
+    var filterCardOpen by rememberSaveable { mutableStateOf(false) }
+    // 批v179 multi-select batch delete: refKeys ("serverId:conversationId",
+    // saveable), cleared on exit; the destructive confirm carries the row
+    // snapshot so deleting can't race the selection (Inbox's 批v160 contract).
+    // remember, not saveable: a rotation drops the pending confirm instead of
+    // reviving one that holds possibly-stale rows.
+    var selectMode by rememberSaveable { mutableStateOf(false) }
+    var selectedKeys by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingBatchDelete by remember { mutableStateOf<List<ActivityRow>?>(null) }
     val highlight by viewModel.focusHub.highlight.collectAsStateWithLifecycle()
     val stats by workbench.stats.collectAsStateWithLifecycle()
     // 批v151 头部折叠记忆（跨启动）：点击立即生效（VM 内存态乐观更新），落盘异步。
@@ -115,6 +148,13 @@ fun ActivityScreen(
     DisposableEffect(workbench) {
         workbench.setActive(true)
         onDispose { workbench.setActive(false) }
+    }
+    // 批v165 R4: same rule for the feed's own 25s poll — the VM survives
+    // bottom-bar tab switches, so one visit must not arm an all-device
+    // refetch loop for the rest of the foreground session.
+    DisposableEffect(viewModel) {
+        viewModel.setActive(true)
+        onDispose { viewModel.setActive(false) }
     }
     var collapsed by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var pendingDelete by remember { mutableStateOf<ActivityRow?>(null) }
@@ -211,10 +251,8 @@ fun ActivityScreen(
                 attentionCollapsed = display.attentionCollapsed,
                 onToggleOverview = { workbench.setOverviewCollapsed(!display.overviewCollapsed) },
                 onToggleAttention = { workbench.setAttentionCollapsed(!display.attentionCollapsed) },
-                onQuickTask = onQuickTask,
-                onOpenFolders = onOpenFolders,
-                onOpenSearch = onOpenSearch,
-                onOpenNewSession = onOpenNewSession,
+                quickCards = quickCards,
+                onQuickAction = onQuickAction,
                 onOpenTasks = onOpenTasks,
                 onOpenInteraction = onOpenInteraction,
                 onOpenAutomations = onOpenAutomations,
@@ -325,6 +363,34 @@ fun ActivityScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)) {
+                        // 批v179: multi-select toolbar pins above the feed while
+                        // the mode is on (Inbox's toolbar row, as a lazy item).
+                        if (selectMode) {
+                            item(key = "select-toolbar") {
+                                val visibleRowKeys = items.mapNotNull { it.row?.refKey }.toSet()
+                                ActivitySelectToolbar(
+                                    selectedCount = selectedKeys.size,
+                                    allSelected = visibleRowKeys.isNotEmpty() && selectedKeys.containsAll(visibleRowKeys),
+                                    hasRows = visibleRowKeys.isNotEmpty(),
+                                    onExit = {
+                                        selectMode = false
+                                        selectedKeys = emptySet()
+                                    },
+                                    onToggleAll = {
+                                        selectedKeys =
+                                            if (visibleRowKeys.isNotEmpty() && selectedKeys.containsAll(visibleRowKeys)) emptySet()
+                                            else visibleRowKeys
+                                    },
+                                    onDeleteSelected = {
+                                        // Resolve from the full feed state, not the visible
+                                        // items: rows hidden by a collapsed section or a
+                                        // narrower window stay selected and must be deleted
+                                        // too, or the toolbar count overstates the confirm.
+                                        pendingBatchDelete = ui.conversations.filter { it.refKey in selectedKeys }
+                                    },
+                                )
+                            }
+                        }
                         items(
                             items = items,
                             key = { it.key },
@@ -368,21 +434,48 @@ fun ActivityScreen(
 
                                 item.section != null -> {
                                     val style = activitySectionStyle(item.section.kind)
+                                    // 批v179: the RECENT title follows the window
+                                    // setting (最近 24 小时 / 48 小时 / 3 天 / … / 全部).
+                                    val label = if (item.section.kind == ActivityKind.RECENT) {
+                                        activityWindowLabel(filterPrefs.windowHours)
+                                    } else {
+                                        style.label
+                                    }
                                     CollapsibleSectionHeader(
                                         icon = style.icon,
                                         tint = style.tint,
-                                        label = style.label,
+                                        label = label,
                                         count = item.section.count,
                                         collapsed = item.section.id in collapsed,
                                         onToggle = {
                                             collapsed = if (item.section.id in collapsed) collapsed - item.section.id else collapsed + item.section.id
                                         },
+                                        // 批v179 双通道: the RECENT header opens the
+                                        // filter card both via its chip and a long-
+                                        // press on the row; plain taps still fold.
+                                        onLongClick = if (item.section.kind == ActivityKind.RECENT) {
+                                            { filterCardOpen = true }
+                                        } else null,
+                                        longClickLabel = if (item.section.kind == ActivityKind.RECENT) {
+                                            stringResource(R.string.activity_filter_open)
+                                        } else null,
                                         // 批v150: the demoted Chats surface is one tap
                                         // away from the running rows — set the aggregate
                                         // flag first so the push lands on the 全部 list.
                                         trailing = if (item.section.kind == ActivityKind.RUNNING) ({
                                             TextButton(onClick = onOpenAllChats) {
                                                 Text(stringResource(R.string.workbench_view_all_sessions))
+                                            }
+                                        }) else if (item.section.kind == ActivityKind.RECENT) ({
+                                            // 批v179: window chip — 「24h ▾」. Tap opens
+                                            // the same filter card as the long-press.
+                                            TextButton(onClick = { filterCardOpen = true }) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.activity_filter_chip,
+                                                        activityWindowChip(filterPrefs.windowHours),
+                                                    ),
+                                                )
                                             }
                                         }) else null,
                                         modifier = Modifier.animateItem(),
@@ -391,22 +484,31 @@ fun ActivityScreen(
 
                                 item.row != null -> {
                                     val row = item.row
+                                    val rowKey = row.refKey
                                     SessionRow(
                                         row.conversation,
                                         onClick = {
-                                            if (allMode) onOpenRow(row.serverId, row.conversation.id)
+                                            if (selectMode) {
+                                                selectedKeys =
+                                                    if (rowKey in selectedKeys) selectedKeys - rowKey else selectedKeys + rowKey
+                                            } else if (allMode) onOpenRow(row.serverId, row.conversation.id)
                                             else onOpenConversation(row.conversation.id)
                                         },
                                         modifier = Modifier.animateItem(),
                                         folderName = row.folderName,
                                         serverName = if (allMode) row.serverName else null,
-                                        onDelete = { pendingDelete = row },
-                                        onAddToProject = { addToTarget = row },
-                                        onRename = { pendingRename = row },
+                                        selected = selectMode && rowKey in selectedKeys,
+                                        onDelete = if (selectMode) null else ({ pendingDelete = row }),
+                                        onAddToProject = if (selectMode) null else ({ addToTarget = row }),
+                                        onRename = if (selectMode) null else ({ pendingRename = row }),
                                         onBoard = boardMenu.isOnBoard(row.serverId, row.conversation.id),
-                                        onToggleBoard = {
+                                        onToggleBoard = if (selectMode) null else ({
                                             boardMenu.toggle(row.serverId, row.conversation.id, row.conversation.folderId)
-                                        },
+                                        }),
+                                        onMultiSelect = if (!selectMode) ({
+                                            selectMode = true
+                                            selectedKeys = selectedKeys + rowKey
+                                        }) else null,
                                         unread = row.unread,
                                         // R2D#1: the feed's probe-corroborated verdict —
                                         // without it the demoted corpse rows would still
@@ -415,7 +517,9 @@ fun ActivityScreen(
                                         highlighted = allMode &&
                                             highlight?.takeIf { it.owner == ACTIVITY_FOCUS_OWNER }
                                                 ?.item?.ref?.key == row.refKey,
-                                        onHandoff = { ref -> onHandoff(row.serverId, row.conversation.folderId, ref) },
+                                        onHandoff = if (selectMode) null else ({ ref -> onHandoff(row.serverId, row.conversation.folderId, ref) }),
+                                        swipeLeftAction = if (selectMode) null else swipeLeft,
+                                        swipeRightAction = if (selectMode) null else swipeRight,
                                     )
                                 }
 
@@ -450,6 +554,86 @@ fun ActivityScreen(
         )
     }
 
+    // 批v179: the batch-delete confirm — titles preview (first 3 + "and N more")
+    // so 不点开就删的顾虑有解（拍板：多选 + 预览标题）。
+    pendingBatchDelete?.let { rows ->
+        val preview = rows.take(3)
+        AlertDialog(
+            onDismissRequest = { pendingBatchDelete = null },
+            title = { Text(stringResource(R.string.common_delete)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.activity_delete_selected_confirm, rows.size))
+                    Spacer(Modifier.height(8.dp))
+                    preview.forEach { row ->
+                        Text(
+                            text = "• " + (row.conversation.trimmedTitle ?: "#${row.conversation.id}"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (rows.size > preview.size) {
+                        Text(
+                            text = stringResource(R.string.activity_delete_more, rows.size - preview.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textTertiary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteAll(rows)
+                    pendingBatchDelete = null
+                    selectMode = false
+                    selectedKeys = emptySet()
+                }) { Text(stringResource(R.string.common_delete), color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchDelete = null }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
+
+    // 批v179: the RECENT filter card — window single-select; picking one applies
+    // immediately and closes (OptionListSheet's contract). The 未读-only switch
+    // lives in the footer and stays open while toggling.
+    if (filterCardOpen) {
+        OptionListSheet(
+            title = stringResource(R.string.activity_filter_title),
+            options = ACTIVITY_WINDOW_HOURS_CHOICES
+                .sortedDescending()
+                .map { hours -> PickerOption(id = hours.toString(), label = activityWindowLabel(hours)) },
+            selectedId = filterPrefs.windowHours.toString(),
+            onSelect = { option -> viewModel.setActivityWindowHours(option.id.toInt()) },
+            onDismiss = { filterCardOpen = false },
+            footer = {
+                val colors = CodegTheme.colors
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { viewModel.setActivityUnreadOnly(!filterPrefs.unreadOnly) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.activity_unread_only),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = filterPrefs.unreadOnly,
+                        onCheckedChange = viewModel::setActivityUnreadOnly,
+                    )
+                }
+            },
+        )
+    }
+
     addToTarget?.let { row ->
         val ref = SessionRef(row.serverId, row.conversation.id)
         AddToProjectSheet(
@@ -457,6 +641,10 @@ fun ActivityScreen(
             projects = projects,
             memberOf = members.filterValues { refs -> refs.any { it.key == ref.key } }.keys,
             memberCount = { project -> members[project.id]?.size ?: 0 },
+            columns = addToProjectPrefs.columns,
+            sort = addToProjectPrefs.sort,
+            onColumnsChange = viewModel::setAddToProjectColumns,
+            onSortChange = viewModel::setAddToProjectSort,
             onToggle = { projectId, member -> viewModel.toggleProjectMembership(projectId, ref, member) },
             onCreate = viewModel::createProject,
             onManage = {
@@ -471,6 +659,75 @@ fun ActivityScreen(
 /** Owner id the aggregate Activity list registers under ([HomeTab.ACTIVITY].route). */
 private const val ACTIVITY_FOCUS_OWNER = "activity"
 
+/** 批v179: the RECENT group's title for a window setting (hours; 0 = 全部). */
+@Composable
+private fun activityWindowLabel(windowHours: Int): String = when (windowHours) {
+    0 -> stringResource(R.string.activity_window_all)
+    72 -> stringResource(R.string.activity_window_days, 3)
+    120 -> stringResource(R.string.activity_window_days, 5)
+    168 -> stringResource(R.string.activity_window_days, 7)
+    else -> stringResource(R.string.activity_window_hours, windowHours)
+}
+
+/** 批v179: the compact chip inside the header button — 24h / 48h / 3d / 5d / 7d / 全部. */
+@Composable
+private fun activityWindowChip(windowHours: Int): String = when (windowHours) {
+    0 -> stringResource(R.string.activity_window_all_chip)
+    72 -> stringResource(R.string.activity_window_days_chip, 3)
+    120 -> stringResource(R.string.activity_window_days_chip, 5)
+    168 -> stringResource(R.string.activity_window_days_chip, 7)
+    else -> stringResource(R.string.activity_window_hours_chip, windowHours)
+}
+
+/** 批v179: the feed's multi-select toolbar (the InboxToolbar select branch). */
+@Composable
+private fun ActivitySelectToolbar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    hasRows: Boolean,
+    onExit: () -> Unit,
+    onToggleAll: () -> Unit,
+    onDeleteSelected: () -> Unit,
+) {
+    val colors = CodegTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onExit) {
+            Icon(
+                Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.common_close),
+                tint = colors.textSecondary,
+            )
+        }
+        IconButton(onClick = onToggleAll, enabled = hasRows) {
+            Icon(
+                Icons.Rounded.Checklist,
+                contentDescription = stringResource(
+                    if (allSelected) R.string.inbox_select_none else R.string.inbox_select_all,
+                ),
+                tint = if (hasRows) colors.textSecondary else colors.textTertiary,
+            )
+        }
+        Text(
+            stringResource(R.string.activity_selected_count, selectedCount),
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.textPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onDeleteSelected, enabled = selectedCount > 0) {
+            Icon(
+                Icons.Rounded.Delete,
+                contentDescription = stringResource(R.string.common_delete),
+                tint = if (selectedCount > 0) colors.danger else colors.textTertiary,
+            )
+        }
+    }
+}
+
 /** Resolved header presentation for an [ActivityKind] (icon + theme-aware tint + label). */
 private data class ActivityStyle(val icon: ImageVector, val tint: Color, val label: String)
 
@@ -480,7 +737,8 @@ private fun activitySectionStyle(kind: ActivityKind): ActivityStyle {
     return when (kind) {
         ActivityKind.RUNNING -> ActivityStyle(
             icon = Icons.Rounded.GraphicEq,
-            tint = colors.accent,
+            // 批v170 克制化：分组头图标降灰，运行语义由行内 live 圆点承担。
+            tint = colors.textSecondary,
             label = stringResource(R.string.activity_running),
         )
         ActivityKind.RECENT -> ActivityStyle(

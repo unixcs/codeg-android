@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -170,6 +171,13 @@ class SessionListViewModel @Inject constructor(
                 // cancelling a healthy in-flight fetch, which used to strand the busy
                 // flags (and silently swallow a pull-to-refresh).
                 .distinctUntilChanged()
+                .retryWhen { _, attempt ->
+                        // 批v165 R1 (P0): a DataStore read failure upstream must resubscribe — a bare
+                        // collector dying here is the v130 crash class (process kill from a screen
+                        // entry) AND "deaf for life" if it never re-arms.
+                        kotlinx.coroutines.delay(if (attempt < 3) 1_000 else 5_000)
+                        true
+                }
                 .collectLatest { input ->
                     val (profile, all, tick) = input
                     // The device SET/signature includes includeInAll (batch v137):
@@ -198,7 +206,7 @@ class SessionListViewModel @Inject constructor(
                         // endpoint still matches, so device edits rebind (R3-2b).
                         if (profile != null && !singleStale &&
                             profile.id == loadedProfileId &&
-                            "${profile.id}|${profile.baseUrl}" == loadedEndpoint &&
+                            "${profile.id}|${profile.baseUrl}|${repository.token(profile.id)?.hashCode()}" == loadedEndpoint &&
                             _ui.value.hasLoaded
                         ) {
                             // collectLatest already cancelled any in-flight fetch;
@@ -235,7 +243,10 @@ class SessionListViewModel @Inject constructor(
             _ui.value = SessionListUiState()
             return
         }
-        val endpoint = "${profile.id}|${profile.baseUrl}"
+        // 批v200 (R9 F4): the skip guard compares against THIS key — the token
+        // fingerprint must ride it on BOTH sides, or the guard can never match
+        // (the R7 🟠2 one-sided key silently disabled the R2-6 skip entirely).
+        val endpoint = "${profile.id}|${profile.baseUrl}|${repository.token(profile.id)?.hashCode()}"
         val changed = endpoint != loadedEndpoint
         loadedEndpoint = endpoint
         val resolved = repository.client(profile)
@@ -679,17 +690,57 @@ class SessionListViewModel @Inject constructor(
 
     val activeProjectId: StateFlow<String?> = projectRepo.activeProjectId
 
+    // 批v179: the 添加到项目 sheet's grid/order prefs, narrowed from the settings
+    // store so the stateless sheet renders and persists through this VM.
+    val addToProjectPrefs: StateFlow<app.codeg.android.core.datastore.AddToProjectPrefs> =
+        appSettingsStore.settings
+            .map { app.codeg.android.core.datastore.AddToProjectPrefs(it.addToProjectColumns, it.addToProjectSort) }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, app.codeg.android.core.datastore.ADD_TO_PROJECT_PREFS_DEFAULT)
+
+    fun setAddToProjectColumns(columns: Int) {
+        viewModelScope.launch { appSettingsStore.setAddToProjectColumns(columns) }
+    }
+
+    fun setAddToProjectSort(sort: String) {
+        viewModelScope.launch { appSettingsStore.setAddToProjectSort(sort) }
+    }
+
     fun toggleProjectMembership(projectId: String, ref: app.codeg.android.core.datastore.SessionRef, member: Boolean) {
-        viewModelScope.launch { projectRepo.setMembership(projectId, ref, member) }
+        // 批v175 复审: a DataStore write failure must not kill the process from a
+        // row long-press (v130 crash class — same guard the Search VM's copies got).
+        viewModelScope.launch {
+            try {
+                projectRepo.setMembership(projectId, ref, member)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun createProject(name: String, onCreated: (app.codeg.android.core.datastore.SessionProject) -> Unit = {}) {
-        viewModelScope.launch { onCreated(projectRepo.create(name)) }
+        viewModelScope.launch {
+            val created = try {
+                projectRepo.create(name)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@launch
+            }
+            onCreated(created)
+        }
     }
 
-    private suspend fun clientFor(serverId: String): CodegClient? {
+    /** A client for the OWNING device of a row — null on any resolution failure;
+     *  cancellation still propagates (v130 crash class guard, same as Search VM). */
+    private suspend fun clientFor(serverId: String): CodegClient? = try {
         val profile = repository.profiles.first().firstOrNull { it.id == serverId } ?: return null
-        return repository.client(profile)
+        repository.client(profile)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     private fun AggregateUiState.updateServer(
@@ -760,6 +811,12 @@ class SessionListViewModel @Inject constructor(
     fun setPinned(conversation: ConversationSummary, pinned: Boolean) {
         val active = client ?: return
         val previous = _ui.value.conversations
+        // 批v200 (R7 🟠1): a rollback must never write this snapshot over a list
+        // that changed hands — conversation ids are server-local autoincrements,
+        // so after a device switch (or a full refetch) `previous` belongs to a
+        // different list and would clobber it wholesale.
+        val profileAtStart = loadedProfileId
+        val genAtStart = fetchGeneration
         _ui.update { state ->
             state.copy(
                 conversations = state.conversations.map {
@@ -771,6 +828,7 @@ class SessionListViewModel @Inject constructor(
             try {
                 active.setPinned(conversation.id, pinned)
             } catch (e: Exception) {
+                if (loadedProfileId != profileAtStart || fetchGeneration != genAtStart) return@launch
                 _ui.update { it.copy(conversations = previous, error = e.displayMessage()) }
             }
         }
@@ -787,6 +845,10 @@ class SessionListViewModel @Inject constructor(
     fun delete(conversation: ConversationSummary) {
         val active = client ?: return
         val previous = _ui.value.conversations
+        // 批v200 (R7 🟠1): same guard as [setPinned] — never restore a stale
+        // snapshot over a switched device / refetched list.
+        val profileAtStart = loadedProfileId
+        val genAtStart = fetchGeneration
         _ui.update { state ->
             state.copy(conversations = state.conversations.filterNot { it.id == conversation.id })
         }
@@ -798,6 +860,7 @@ class SessionListViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (loadedProfileId != profileAtStart || fetchGeneration != genAtStart) return@launch
                 _ui.update { it.copy(conversations = previous, error = e.displayMessage()) }
             }
         }
@@ -815,16 +878,25 @@ class SessionListViewModel @Inject constructor(
             _ui.update { it.copy(error = appContext.getString(R.string.sessions_missing_token)) }
             return
         }
+        // 批v200 (R7 🟠1): the awaited server call returns AFTER an arbitrary
+        // delay — patch only while still on the same device's list, or the id
+        // match would rename the WRONG row on a colliding list (ids are
+        // server-local). Skipped patches converge via conversationsChanged.
+        val profileAtStart = loadedProfileId
+        val genAtStart = fetchGeneration
         viewModelScope.launch {
             try {
                 active.renameConversation(conversation.id, title)
-                _ui.update { state -> state.copy(conversations = state.conversations.map {
-                    if (it.id == conversation.id) it.copy(title = title) else it
-                }) }
+                if (loadedProfileId == profileAtStart && fetchGeneration == genAtStart) {
+                    _ui.update { state -> state.copy(conversations = state.conversations.map {
+                        if (it.id == conversation.id) it.copy(title = title) else it
+                    }) }
+                }
                 repository.notifyConversationsChanged()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (loadedProfileId != profileAtStart || fetchGeneration != genAtStart) return@launch
                 _ui.update { it.copy(error = e.displayMessage()) }
             }
         }

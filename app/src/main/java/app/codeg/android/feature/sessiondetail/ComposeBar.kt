@@ -27,10 +27,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -79,6 +81,13 @@ fun ComposeBar(
     modifier: Modifier = Modifier,
     onPlus: (() -> Unit)? = null,
     onAttach: (() -> Unit)? = null,
+    /** 批v178: fires the shared camera capture (TakePicture + FileProvider); the
+     *  result lands in the same attachment chain as picked images. Null hides. */
+    onCamera: (() -> Unit)? = null,
+    /** 批v165 @智能体: opens the agent-mention picker; null hides the button.
+     *  The picked agent is inserted as a Markdown link by the caller — the
+     *  composer only carries the trigger. */
+    onMention: (() -> Unit)? = null,
     onTocClick: (() -> Unit)? = null,
     onExpandClick: (() -> Unit)? = null,
     canSendOverride: Boolean = false,
@@ -202,6 +211,14 @@ fun ComposeBar(
                 if (onAttach != null) {
                     ComposerAction(Icons.Rounded.Image, stringResource(R.string.compose_attach_image), onAttach)
                 }
+                if (onCamera != null) {
+                    ComposerAction(Icons.Rounded.PhotoCamera, stringResource(R.string.compose_attach_camera), onCamera)
+                }
+                // 批v165 @智能体: the mention trigger, between attach and the
+                // right-aligned cluster so the send/stop morph never moves it.
+                if (onMention != null) {
+                    ComposerAction(Icons.Rounded.AlternateEmail, stringResource(R.string.compose_mention_agent), onMention)
+                }
                 Box(Modifier.weight(1f))
                 // The expand affordance moved INTO the action row (Telegram's compact
                 // pill was a separate band below the field; here it costs no extra
@@ -235,7 +252,7 @@ fun ComposeBar(
                 // turn ends). Only meaningful mid-run with something typed — the normal
                 // Send button covers the idle case.
                 if (onQueue != null && isInFlight && text.isNotBlank()) {
-                    ComposerAction(Icons.Rounded.PlaylistAdd, stringResource(R.string.queue_add), onQueue)
+                    ComposerAction(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.queue_add), onQueue)
                 }
                 FilledIconButton(
                     onClick = { if (isInFlight) onStop() else onSend() },

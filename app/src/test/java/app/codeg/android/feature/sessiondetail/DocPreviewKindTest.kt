@@ -32,4 +32,15 @@ class DocPreviewKindTest {
         assertEquals(DocPreviewKind.OTHER, docPreviewKindOf("photo.png"))
         assertEquals(DocPreviewKind.OTHER, docPreviewKindOf("app.apk"))
     }
+
+    /** 批v201 (Bug B): PDFs get their own renderer kind; other Office docs stay
+     *  OTHER (their escape hatch is the preview's 用其他应用打开). */
+    @Test
+    fun `pdf maps to its own renderer and office docs stay other`() {
+        assertEquals(DocPreviewKind.PDF, docPreviewKindOf("报告.pdf"))
+        assertEquals(DocPreviewKind.PDF, docPreviewKindOf("doc.PDF"))
+        assertEquals(DocPreviewKind.OTHER, docPreviewKindOf("contract.docx"))
+        assertEquals(DocPreviewKind.OTHER, docPreviewKindOf("deck.pptx"))
+        assertEquals(DocPreviewKind.OTHER, docPreviewKindOf("sheet.xlsx"))
+    }
 }

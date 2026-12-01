@@ -49,12 +49,16 @@ import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -64,6 +68,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -88,6 +93,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -116,8 +122,10 @@ import app.codeg.android.core.designsystem.component.sheetContentScrollLock
 import app.codeg.android.core.designsystem.component.PickerOption
 import app.codeg.android.core.designsystem.component.LivePulse
 import app.codeg.android.core.designsystem.component.LoadingView
+import app.codeg.android.core.designsystem.component.isOpenWithMediaType
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.model.ContentBlock
+import app.codeg.android.core.model.resolveContextWindowUsage
 import app.codeg.android.core.model.PlanEntry
 import app.codeg.android.feature.handoff.HandoffSheet
 import app.codeg.android.feature.handoff.HandoffViewModel
@@ -128,7 +136,9 @@ import app.codeg.android.feature.sessiondetail.interactive.PermissionRequestCard
 import app.codeg.android.feature.sessiondetail.interactive.PlanApprovalCard
 import app.codeg.android.feature.sessiondetail.interactive.PlanFullscreenDialog
 import app.codeg.android.core.designsystem.component.DocPreviewDialog
+import app.codeg.android.core.designsystem.component.rememberCameraCapture
 import app.codeg.android.core.designsystem.markdown.LocalPathOpener
+import app.codeg.android.feature.sessiondetail.timeline.LocalShareAssistantEnabled
 import app.codeg.android.feature.sessiondetail.timeline.LocalSessionContext
 import app.codeg.android.feature.sessiondetail.timeline.LocalTimelineScroll
 import app.codeg.android.feature.sessiondetail.timeline.NodeBody
@@ -162,9 +172,14 @@ fun SessionDetailScreen(
     servers: List<ServerProfile> = emptyList(),
     /** Opens the project manager from the "add to project" sheet. */
     onOpenManageProjects: () -> Unit = {},
+    /** 批v178: device sheet's 管理设备 entry — jump to the servers screen
+     *  (a just-added device missing from the picker is managed there). */
+    onManageServers: () -> Unit = {},
     viewModel: SessionDetailViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    // 批v195: the doc preview's remembered share format ("text"/"file"/first-use null).
+    val docShareMode by viewModel.docShareMode.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
     var draft by remember { mutableStateOf("") }
     // v141 cross-device handoff composer, opened from the top-bar overflow menu.
@@ -227,8 +242,16 @@ fun SessionDetailScreen(
     // session, or restored from DataStore) is the user's work, and the old
     // "only fill an empty composer" rule silently ATE the reference whenever a
     // draft happened to exist — the one outcome the gesture must never produce.
+    var seedApplied by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(seedText) {
-        if (seedText.isNullOrEmpty()) return@LaunchedEffect
+        if (seedText.isNullOrEmpty() || seedApplied) return@LaunchedEffect
+        // 批v165 R1 (P1): one-shot per screen instance. `draft` is a plain
+        // remember — on rotation it resets to "", the persisted copy may still
+        // predate the debounced save, and the endsWith guard below then sees
+        // "no seed yet" and appends the reference a second time. A consumed
+        // flag survives rotation (rememberSaveable) and dies with the entry,
+        // so a genuinely new seed (fresh navigation) still lands.
+        seedApplied = true
         val persisted = runCatching { viewModel.loadPersistedDraft() }.getOrDefault("")
         val existing = draft.ifBlank { persisted }
         draft = when {
@@ -238,6 +261,7 @@ fun SessionDetailScreen(
         }
     }
     var showInsert by remember { mutableStateOf(false) }
+    var showAgentMention by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
     var showContextUsage by remember { mutableStateOf(false) }
     var showSessionDetails by remember { mutableStateOf(false) }
@@ -256,6 +280,14 @@ fun SessionDetailScreen(
             if (applied) draft = restored
             viewModel.consumeRestoredDraft(applied)
         }
+    }
+    // 批v165 R5: the gate is the only path where the persisted draft survives
+    // its own send (clearPersistedDraft runs in runSend, after the park). A
+    // rotation re-hydrates that draft into the composer, and after Enable&send
+    // it would sit there as a duplicate-send trap — clear it while the gate is
+    // up; the cancel path restores through restoreDraft above.
+    LaunchedEffect(ui.delegationGate) {
+        if (ui.delegationGate) draft = ""
     }
 
     if (showOptions) AgentOptionsSheet(
@@ -290,6 +322,11 @@ fun SessionDetailScreen(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> if (uris.isNotEmpty()) viewModel.addFileAttachments(uris, context.contentResolver) }
 
+    // 批v178: the camera pill feeds the same base64 chain as picked images.
+    val cameraCapture = rememberCameraCapture { uri ->
+        viewModel.addAttachments(listOf(uri), context.contentResolver)
+    }
+
     if (showInsert) {
         ComposeInsertSheet(
             viewModel = viewModel,
@@ -303,6 +340,60 @@ fun SessionDetailScreen(
                 viewModel.saveDraft(next)
             },
             onDismiss = { showInsert = false },
+        )
+    }
+
+    // 批v165 @智能体: the composer's @ button opens the picker; picking inserts
+    // the `[@名](codeg://agent/<slug>)` Markdown link at the END of the draft
+    // (plain-String composer state until M-B's TextFieldValue chip work — no
+    // cursor to honor). A space pads the seam so the link never glues onto the
+    // previous word (a glued token wouldn't parse as a Markdown link).
+    if (showAgentMention) {
+        AgentMentionSheet(
+            viewModel = viewModel,
+            onPick = { agent ->
+                showAgentMention = false
+                val seam = when {
+                    draft.isEmpty() -> ""
+                    draft.last().isWhitespace() -> ""
+                    else -> " "
+                }
+                val next = draft + seam + agentMentionMarkdown(agent) + " "
+                draft = next
+                viewModel.saveDraft(next)
+            },
+            onDismiss = { showAgentMention = false },
+        )
+    }
+
+    // 批v165: the delegation gate — the draft carries an @ link but the server
+    // confirmed delegation is off, so the send was parked before any optimistic
+    // state landed. Primary action enables delegation and replays the send.
+    if (ui.delegationGate) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDelegationGate,
+            title = { Text(stringResource(R.string.mention_gate_title)) },
+            text = { Text(stringResource(R.string.mention_gate_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = viewModel::enableDelegationAndSend,
+                    enabled = !ui.delegationGateBusy,
+                ) {
+                    Text(
+                        if (ui.delegationGateBusy) stringResource(R.string.mention_gate_enabling)
+                        else stringResource(R.string.mention_gate_enable),
+                        color = colors.accent,
+                    )
+                }
+            },
+            dismissButton = {
+                // 批v165 R3 (P2): cancel stays live during Enabling… — the VM's
+                // stillOpen guard aborts the replay when the dialog closes. The
+                // back key could already do this; the button used to lie.
+                TextButton(onClick = viewModel::dismissDelegationGate) {
+                    Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
+                }
+            },
         )
     }
 
@@ -320,6 +411,7 @@ fun SessionDetailScreen(
     val hasContent = nodes.isNotEmpty()
 
     var showToc by remember { mutableStateOf(false) }
+    var attachmentsExpandedState by rememberSaveable { mutableStateOf(true) }
     // Fullscreen editor survives rotation; the text itself stays in the shared [draft].
     var showFullscreenEditor by rememberSaveable { mutableStateOf(false) }
     // Set when the user jumps from the TOC; drives a 1s highlight flash on the target row.
@@ -429,17 +521,22 @@ fun SessionDetailScreen(
                         }
                     }
                     // The agent avatar is the options button (mode / config / folder / branch).
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                onClickLabel = stringResource(R.string.session_agent_options),
-                                role = Role.Button,
-                            ) { showOptions = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AgentAvatar(ui.agent, size = 28.dp)
+                    // 批v188: hidden while loading/errored — ui.agent still holds the
+                    // CLAUDE_CODE default then, and the wrong (often disabled) logo
+                    // would flash in the top bar exactly like the chip row below.
+                    if (!ui.loading && ui.error == null) {
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    onClickLabel = stringResource(R.string.session_agent_options),
+                                    role = Role.Button,
+                                ) { showOptions = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AgentAvatar(ui.agent, size = 28.dp)
+                        }
                     }
                     if (ui.summary != null) SessionActionsMenu(ui, viewModel, onDeleted = onBack, onHandoff = { showHandoff = true })
                 },
@@ -451,15 +548,36 @@ fun SessionDetailScreen(
         },
         bottomBar = {
             Column(Modifier.imePadding()) {
+                val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+                // 批v194 M3: the MindFS artifacts strip — a pure function over the
+                // persisted turns (zero storage, zero server), so a doc the agent
+                // just wrote sits one tap above the composer. D2: every file type
+                // is collected, default expand at ≤3 rows, 「仅文档」 chip filters.
+                val artifacts = remember(ui.turns, ui.folderPath) {
+                    SessionArtifacts.derive(ui.turns, ui.folderPath)
+                }
+                if (artifacts.isNotEmpty()) {
+                    SessionArtifactsCard(
+                        artifacts = artifacts,
+                        sessionKey = ui.externalId,
+                        availableBodyHeight = screenHeight * 0.25f,
+                        onOpen = { artifact ->
+                            if (isOpenWithMediaType(artifact.name)) {
+                                viewModel.openPathExternally(artifact.path)
+                            } else {
+                                viewModel.openPathPreview(artifact.path)
+                            }
+                        },
+                        onCopyPath = { viewModel.copyArtifactPath(it.path) },
+                    )
+                }
                 // 批v160: the interactive cards live in a bounded, scrollable strip —
                 // a tall card (expanded raw JSON, long plan, several questions) can
                 // no longer push its option row off-screen under the IME (the
                 // "only one button visible" report). The composer below stays pinned;
                 // the strip scrolls instead of clipping.
                 if (ui.pendingPermission != null || ui.pendingQuestion != null || ui.pendingPlanApproval != null) {
-                    val stripMax = with(androidx.compose.ui.platform.LocalConfiguration.current) {
-                        (screenHeightDp * 0.6f).dp
-                    }
+                    val stripMax = if (artifacts.isNotEmpty()) screenHeight * 0.35f else screenHeight * 0.60f
                     // Fullscreen plan reading (M7): the strip's 300/320dp cap is
                     // fine for options but crushes a long plan — the cards' header
                     // expand button swaps in PlanFullscreenDialog, read-only.
@@ -521,8 +639,13 @@ fun SessionDetailScreen(
                 ) {
                     NoticeBanner(lastNotice, onDismiss = viewModel::dismissNotice)
                 }
-                if (ui.attachments.isNotEmpty()) AttachmentStrip(ui.attachments, onRemove = viewModel::removeAttachment)
-                if (ui.fileAttachments.isNotEmpty()) FileAttachmentStrip(ui.fileAttachments, onRemove = viewModel::removeFileAttachment)
+                val attachmentsExpandedValue = attachmentsExpandedState
+                AnimatedVisibility(visible = attachmentsExpandedValue && ui.attachments.isNotEmpty()) {
+                    AttachmentStrip(ui.attachments, onRemove = viewModel::removeAttachment)
+                }
+                AnimatedVisibility(visible = attachmentsExpandedValue && ui.fileAttachments.isNotEmpty()) {
+                    FileAttachmentStrip(ui.fileAttachments, onRemove = viewModel::removeFileAttachment)
+                }
                 QueuedDraftsBar(
                     queue = ui.queue,
                     onInsert = viewModel::insertQueuedNow,
@@ -537,8 +660,10 @@ fun SessionDetailScreen(
                         viewModel.saveDraft(it)
                     },
                     onSend = {
-                        viewModel.send(draft)
-                        draft = ""
+                        // 批v200 (R6 🟡6): clear only on an ACCEPTED send — a
+                        // rejection (too-large, fork busy) must not leave the
+                        // composer empty holding no copy of the text.
+                        if (viewModel.send(draft)) draft = ""
                     },
                     isInFlight = ui.isInFlight,
                     onStop = viewModel::cancel,
@@ -548,17 +673,29 @@ fun SessionDetailScreen(
                     },
                     onPlus = { showInsert = true },
                     onAttach = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onCamera = cameraCapture,
+                    onMention = { showAgentMention = true },
                     onTocClick = if (tocEntries.isNotEmpty()) ({ showToc = true }) else null,
                     onExpandClick = { showFullscreenEditor = true },
                     canSendOverride = ui.attachments.isNotEmpty() || ui.fileAttachments.isNotEmpty(),
                     sendBlocked = ui.forking,
-                    statusBar = { SessionStatusRow(ui = ui) },
+                    statusBar = {
+                        Column {
+                            SessionStatusRow(ui = ui)
+                            AttachmentToggleRow(
+                                expanded = attachmentsExpandedValue,
+                                hasAttachments = ui.attachments.isNotEmpty() || ui.fileAttachments.isNotEmpty(),
+                                onToggle = { attachmentsExpandedState = !attachmentsExpandedValue },
+                            )
+                        }
+                    },
                     contextBar = {
                         SessionContextChips(
                             ui = ui,
                             viewModel = viewModel,
                             servers = servers,
                             onOpenManageProjects = onOpenManageProjects,
+                            onManageServers = onManageServers,
                             onOpenOptions = { showOptions = true },
                             onOpenContextUsage = { showContextUsage = true },
                             onOpenSessionDetails = { showSessionDetails = true },
@@ -612,18 +749,19 @@ fun SessionDetailScreen(
                     // The footer's context line: the session's live context-window
                     // occupancy (server `usage_update` → sessionStats), kept out of the
                     // timeline so it stays a pure renderer.
-                    val sessionContext = remember(ui.sessionStats) {
-                        ui.sessionStats?.let {
+                    val sessionContext = remember(ui.sessionStats, ui.summary?.model) {
+                        resolveContextWindowUsage(ui.sessionStats, ui.summary?.model).let {
                             SessionContextUsage(
-                                usedTokens = it.contextWindowUsedTokens?.toLong(),
-                                maxTokens = it.contextWindowMaxTokens?.toLong(),
-                                percent = it.contextWindowUsagePercent,
+                                usedTokens = it.usedTokens?.toLong(),
+                                maxTokens = it.maxTokens?.toLong(),
+                                percent = it.percent,
                             )
-                        } ?: SessionContextUsage()
+                        }
                     }
                     CompositionLocalProvider(
                         LocalTimelineScroll provides scrollToId,
                         LocalSessionContext provides sessionContext,
+                        LocalShareAssistantEnabled provides viewModel.shareAssistantEnabled.collectAsStateWithLifecycle().value,
                         LocalPathOpener provides viewModel::openPathPreview,
                     ) {
                     LazyColumn(
@@ -724,7 +862,17 @@ fun SessionDetailScreen(
         onDismiss = { showToc = false },
     )
     ui.docPreview?.let { preview ->
-        DocPreviewDialog(state = preview, onDismiss = viewModel::dismissDocPreview)
+        DocPreviewDialog(
+            state = preview,
+            onDismiss = viewModel::dismissDocPreview,
+            shareMode = docShareMode,
+            onShareModePicked = viewModel::setDocShareMode,
+            // 批v201 (Bug B): binary kinds get real escape hatches — open-with
+            // streams the workspace file to cache and hands it to Android; share
+            // sends the actual bytes (the text preview content is garbage for PDF/DOC).
+            onOpenExternally = { viewModel.openDocPreviewExternally(preview.path) },
+            onShareFile = { viewModel.shareDocPreviewFile(preview.path) },
+        )
     }
     if (showFullscreenEditor) FullscreenTextEditorDialog(
         text = draft,
@@ -735,9 +883,11 @@ fun SessionDetailScreen(
         onDismiss = { showFullscreenEditor = false },
         label = stringResource(R.string.compose_edit_fullscreen),
         onSend = {
-            showFullscreenEditor = false
-            viewModel.send(draft)
-            draft = ""
+            // 批v200 (R6 🟡6): same accepted-only clear as the compact composer.
+            if (viewModel.send(draft)) {
+                showFullscreenEditor = false
+                draft = ""
+            }
         },
         // Parity with the compact composer: no send while a turn is in flight or
         // a fork is being created (the dialog used to take these as separate flags).
@@ -914,6 +1064,40 @@ private fun NoticeBanner(message: String, onDismiss: () -> Unit) {
     }
 }
 
+/** One-tap collapse for the staged image and file strips above the composer. */
+@Composable
+private fun AttachmentToggleRow(
+    expanded: Boolean,
+    hasAttachments: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = CodegTheme.colors
+    AnimatedVisibility(visible = hasAttachments) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+        ) {
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = colors.textTertiary,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                stringResource(
+                    if (expanded) R.string.attachments_collapse else R.string.attachments_expand,
+                ),
+                fontSize = 11.sp,
+                color = colors.textTertiary,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+    }
+}
+
 /** A horizontal strip of staged document attachments (name + size chips), each removable. */
 @Composable
 private fun FileAttachmentStrip(files: List<FileAttachment>, onRemove: (String) -> Unit) {
@@ -1025,6 +1209,8 @@ private fun SessionContextChips(
     viewModel: SessionDetailViewModel,
     servers: List<ServerProfile>,
     onOpenManageProjects: () -> Unit,
+    /** 批v178: the device sheet's 管理设备 entry (hoisted from the shell). */
+    onManageServers: () -> Unit,
     onOpenOptions: () -> Unit,
     onOpenContextUsage: () -> Unit,
     onOpenSessionDetails: () -> Unit,
@@ -1040,6 +1226,8 @@ private fun SessionContextChips(
     var projectSheet by rememberSaveable { mutableStateOf(false) }
     val projects by viewModel.sessionProjects.collectAsStateWithLifecycle()
     val projectMembers by viewModel.projectMembers.collectAsStateWithLifecycle()
+    // 批v179: the sheet's grid/order prefs (persisted through this VM).
+    val addToProjectPrefs by viewModel.addToProjectPrefs.collectAsStateWithLifecycle()
 
     LazyRow(
         Modifier.fillMaxWidth(),
@@ -1081,9 +1269,15 @@ private fun SessionContextChips(
                     }
                 }
             }
-        } else {
+        } else if (!ui.loading && ui.error == null && !ui.isNew) {
             // Restored in v123 (v122 had dropped it with the options move): a live
             // session's row-leading agent label — the CLI logo before 会话信息.
+            // 批v188: hidden while the session is still loading (or failed) — the
+            // UiState's agent field defaults to CLAUDE_CODE and only becomes the
+            // session's real agent once conversationDetail returns, so rendering
+            // the label during that window flashed a wrong (often disabled) agent.
+            // 批v188 审查P2-2: also gated to live sessions — a draft with no
+            // availableAgents has no real agent to show either (same fallback risk).
             item(key = "ctx-agent-label") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AgentAvatar(ui.agent, size = 20.dp)
@@ -1104,7 +1298,8 @@ private fun SessionContextChips(
                     icon = Icons.Rounded.DataUsage,
                     label = stringResource(
                         R.string.context_usage_chip,
-                        ui.sessionStats?.contextWindowUsagePercent?.let(::formatPercent) ?: "—",
+                        resolveContextWindowUsage(ui.sessionStats, ui.summary?.model)
+                            .percent?.let(::formatPercent) ?: "—",
                     ),
                     contentDescription = stringResource(R.string.context_usage_title),
                     enabled = true,
@@ -1244,6 +1439,30 @@ private fun SessionContextChips(
             selectedId = ui.serverId,
             onSelect = { opt -> viewModel.selectDevice(opt.id) },
             onDismiss = { deviceSheet = false },
+            // 批v178: the list comes from the local profiles store — a device
+            // added elsewhere shows up after sync; manage strays here.
+            footer = {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { deviceSheet = false; onManageServers() }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Settings,
+                        contentDescription = null,
+                        tint = colors.textTertiary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.session_manage_devices),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.textSecondary,
+                    )
+                }
+            },
         )
     }
 
@@ -1255,6 +1474,10 @@ private fun SessionContextChips(
             projects = projects,
             memberOf = ui.projectIds,
             memberCount = { p -> projectMembers[p.id].orEmpty().size },
+            columns = addToProjectPrefs.columns,
+            sort = addToProjectPrefs.sort,
+            onColumnsChange = viewModel::setAddToProjectColumns,
+            onSortChange = viewModel::setAddToProjectSort,
             onToggle = viewModel::toggleDraftProject,
             onCreate = { name, onCreated -> viewModel.createDraftProject(name, onCreated) },
             onManage = {

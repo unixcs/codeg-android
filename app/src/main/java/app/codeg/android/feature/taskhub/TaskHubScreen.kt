@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -45,15 +46,16 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CallMade
-import androidx.compose.material.icons.rounded.CallMerge
-import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.CallMade
+import androidx.compose.material.icons.automirrored.rounded.CallMerge
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
@@ -67,7 +69,9 @@ import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.ViewColumn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -130,6 +134,7 @@ import app.codeg.android.core.data.TaskBoardData
 import app.codeg.android.core.data.TaskBoardEntry
 import app.codeg.android.core.data.TaskBoardRow
 import app.codeg.android.core.data.TaskSegment
+import app.codeg.android.core.data.conversationSegmentOf
 import app.codeg.android.core.data.archiveAllCandidates
 import app.codeg.android.core.data.initialKanbanPage
 import app.codeg.android.core.data.mergeBoardRows
@@ -148,6 +153,7 @@ import app.codeg.android.core.data.TASK_BOARD_COLUMN_GAP_DP
 import app.codeg.android.core.data.TASK_BOARD_SIDE_PADDING_DP
 import app.codeg.android.core.datastore.DispatchRef
 import app.codeg.android.core.datastore.DispatchState
+import app.codeg.android.core.datastore.TASK_BOARD_KANBAN
 import app.codeg.android.core.datastore.TASK_BOARD_LIST
 import app.codeg.android.core.designsystem.component.AgentChipRow
 import app.codeg.android.core.designsystem.component.EmptyState
@@ -155,7 +161,9 @@ import app.codeg.android.core.designsystem.component.FullscreenTextEditorDialog
 import app.codeg.android.core.designsystem.component.rememberSheetDragLock
 import app.codeg.android.core.designsystem.component.sheetContentScrollLock
 import app.codeg.android.core.designsystem.theme.CodegTheme
+import app.codeg.android.core.designsystem.theme.CardFontClamp
 import app.codeg.android.core.designsystem.theme.CodegColors
+import app.codeg.android.core.designsystem.theme.CodegMono
 import app.codeg.android.core.model.AgentType
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.rounded.SwapVert
@@ -168,6 +176,8 @@ import app.codeg.android.core.model.ConversationStatus
 import app.codeg.android.core.model.WorkTaskChangedFile
 import app.codeg.android.core.model.WorkTaskEvent
 import app.codeg.android.core.model.WorkTaskInfo
+import app.codeg.android.feature.dispatch.AgentOptionsRows
+import app.codeg.android.feature.dispatch.AgentOptionsRowsState
 import app.codeg.android.feature.dispatch.DispatchForm
 import java.time.Instant
 import java.time.LocalDate
@@ -218,13 +228,32 @@ fun TaskHubScreen(
     )
     val listColumns = appSettings.taskBoardListColumns.coerceIn(1, 2)
     val pageCount = taskBoardPageCount(kanbanColumns)
-    val pagerState = rememberPagerState(pageCount = { pageCount })
-    var focusIndex by rememberSaveable { mutableStateOf(0) }
+    // 批v174 P1: the focused column lives in the ViewModel (null = never
+    // explicitly chosen) so a detail-sheet round trip can no longer reset it.
+    // The two auto-writers below (settle sync + anchoring) only fire while it
+    // is still null; explicit taps/swipes always win. Cold start keeps the
+    // old default (anchoring decides, else 0).
+    val focusState by viewModel.focusIndex.collectAsStateWithLifecycle()
+    val focusIndex = focusState ?: 0
+    val pagerState = rememberPagerState(
+        initialPage = segmentPageIndex(focusState ?: 0, kanbanColumns),
+        pageCount = { pageCount },
+    )
     // Jump requests (a status chip, the task that just moved columns) and the
     // shell's swipe steps funnel through these two hand-offs, so the gesture
     // collector never captures a stale layout.
     var pendingSegment by remember { mutableStateOf<TaskSegment?>(null) }
-    var pendingStep by remember { mutableStateOf<Int?>(null) }
+    // 批v167: (seq, step) not a bare Int — a second same-direction swipe inside
+    // the first animation's window used to write an EQUAL value and never
+    // recompose (the step was silently dropped, breaking TaskSegmentBus's
+    // double-swipe promise). The seq makes every arrival a new key.
+    var pendingStep by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var pendingStepSeq by remember { mutableStateOf(0) }
+    // 批v167: card-follow jumps (an action landed the card in another segment)
+    // keep the CURRENT shape — kanban flips to the landed page, list moves the
+    // tab. Only EXPLICIT navigation (stat cards / workbench) switches to the
+    // segment's list now, so the two intents need separate hand-offs.
+    var pendingFollow by remember { mutableStateOf<TaskSegment?>(null) }
     // 批v152: the workbench stat cards / 需要处理 preview ask for a SPECIFIC
     // column. Consumed once on entry (the request is read-then-cleared in the
     // repository), so a later plain tab return keeps the board where the user
@@ -233,6 +262,17 @@ fun TaskHubScreen(
     LaunchedEffect(viewModel) {
         viewModel.consumeSegmentRequest()?.let { seg -> pendingSegment = seg }
         if (viewModel.consumeAutomationTabRequest()) automationMode = true
+    }
+    // 批v180-E: the floating-ball "open automations" intent — a continuous
+    // collect (not the one-shot consume above) so firing the gesture while the
+    // board is ALREADY on screen still flips the segment.
+    LaunchedEffect(Unit) {
+        TaskHubIntents.automations.collect { requested ->
+            if (requested) {
+                automationMode = true
+                TaskHubIntents.automations.value = false
+            }
+        }
     }
     // 批v156: after an action (启动/取消/重试…) the card moves columns — follow
     // it so it never "vanishes" one page away (the VM emits the landed segment
@@ -244,69 +284,110 @@ fun TaskHubScreen(
         // 批v161.3 R5: on the automation pane the user opted out of watching
         // the board — same rule the swipe handler applies. A 45s-old action
         // completing must not yank them back to the kanban.
-        if (!automationMode) pendingSegment = landed
+        // 批v167: follows the card, so it must NOT flip the layout — only an
+        // explicit stat-card tap lands in list mode (pendingSegment below).
+        if (!automationMode) pendingFollow = landed
     }
     // 批v160 W5: the 「切任务状态」 horizontal swipe — a page step in kanban
     // mode, a selected-status step in list mode (both clamp at the ends).
     LaunchedEffect(viewModel) {
-        viewModel.segmentBus.steps.collect { step -> pendingStep = step }
+        viewModel.segmentBus.steps.collect { step -> pendingStep = ++pendingStepSeq to step }
     }
     // A user swipe lands on the next page: move the highlight to that page's
     // first column, but never override a deliberate chip tap whose segment is
     // already visible on the page it lands on.
     LaunchedEffect(pagerState, kanbanColumns) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
+            // 批v174 P1: in list mode the pager is not composed and its settled
+            // page is a stale leftover — syncing it here used to yank the focus
+            // back to page 0 on every return-to-screen. Kanban only.
+            // 批v175 审查必修: the layout must be read LIVE (VM), not keyed —
+            // keying on boardLayout restarted this effect on every list⇄kanban
+            // flip, and snapshotFlow's restart emission carries the STALE settled
+            // page: a chip tap made in list mode was reset to page 0 the moment
+            // the user switched back to the kanban. Exactly the override P1 was
+            // written to kill, one trigger later.
+            if (viewModel.settings.value.taskBoardLayout == TASK_BOARD_LIST) return@collect
             // All four columns on one page: there is no page→status hop to
             // follow, and mapping a stale settled page after a rotation would
             // move the highlight for no reason. Chip taps own it here.
             if (pageCount <= 1) return@collect
-            if (segmentPageIndex(focusIndex, kanbanColumns) != page) {
-                focusIndex = (page * kanbanColumns).coerceIn(0, SEGMENT_ORDER.lastIndex)
+            if (segmentPageIndex(viewModel.focusIndex.value ?: 0, kanbanColumns) != page) {
+                viewModel.setFocusIndex((page * kanbanColumns).coerceIn(0, SEGMENT_ORDER.lastIndex))
             }
         }
     }
     // The column count changed (setting flip / rotation): keep the focused
     // column in view instead of leaving the pager on a page that may vanish.
     LaunchedEffect(kanbanColumns) {
-        val target = segmentPageIndex(focusIndex, kanbanColumns)
+        val target = segmentPageIndex(viewModel.focusIndex.value ?: 0, kanbanColumns)
         if (target != pagerState.currentPage) runCatching { pagerState.scrollToPage(target) }
     }
     // Switching from list back to kanban must open on the status the user was
     // reading, not on whatever page the pager happened to be left at.
     LaunchedEffect(boardLayout) {
         if (boardLayout == TASK_BOARD_LIST) return@LaunchedEffect
-        val target = segmentPageIndex(focusIndex, kanbanColumns)
+        val target = segmentPageIndex(viewModel.focusIndex.value ?: 0, kanbanColumns)
         if (target != pagerState.currentPage) runCatching { pagerState.scrollToPage(target) }
     }
     LaunchedEffect(pendingSegment, boardLayout, kanbanColumns) {
         val segment = pendingSegment ?: return@LaunchedEffect
-        pendingSegment = null
-        // 批v161.3 R3: a stat-card jump used to land while the automation pane
-        // was up — it scrolled the HIDDEN kanban behind the pane and looked like
-        // a dead tap. The jump must actually show: leave automation mode first.
+        // 批v167 ROOT FIX: ACT FIRST, clear LAST. Clearing [pendingSegment] is
+        // itself a key write — doing it first cancelled this very coroutine the
+        // moment it suspended inside animateScrollToPage, so a stat tap lit the
+        // chip but the board never moved (真机复现：点「等你处理/已完成」不翻页).
+        // Clearing after the work makes the key-reset restart a harmless no-op.
         automationMode = false
         val index = SEGMENT_ORDER.indexOf(segment).coerceAtLeast(0)
-        focusIndex = index
+        viewModel.setFocusIndex(index)
+        // 批v167 拍板（方案A）: a stat tap means "show this segment's LIST" —
+        // explicit navigation always lands in list mode (one segment per view,
+        // the bar IS the tab row). Workbench stat cards share this path; the
+        // toolbar's layout toggle is the way back to the kanban.
+        if (boardLayout != TASK_BOARD_LIST) {
+            viewModel.setTaskBoardLayout(TASK_BOARD_LIST)
+        }
+        pendingSegment = null
+    }
+    // 批v167: card-follow — same act-first/clear-last discipline. Kanban flips
+    // to the landed segment's page (that flip was dead before the fix above);
+    // list just moves the tab highlight.
+    LaunchedEffect(pendingFollow, boardLayout, kanbanColumns) {
+        val segment = pendingFollow ?: return@LaunchedEffect
+        val index = SEGMENT_ORDER.indexOf(segment).coerceAtLeast(0)
+        viewModel.setFocusIndex(index)
         if (boardLayout != TASK_BOARD_LIST) {
             runCatching { pagerState.animateScrollToPage(segmentPageIndex(index, kanbanColumns)) }
         }
+        pendingFollow = null
     }
-    LaunchedEffect(pendingStep, boardLayout, kanbanColumns) {
-        val step = pendingStep ?: return@LaunchedEffect
-        pendingStep = null
-        // 批v161.3 R3: on the automation pane a swipe used to silently page the
-        // HIDDEN kanban behind it — drop the step there (the gesture has no
-        // meaning for the pane it actually drove).
-        if (automationMode) return@LaunchedEffect
+    LaunchedEffect(pendingStep, kanbanColumns) {
+        val (_, step) = pendingStep ?: return@LaunchedEffect
+        // 批v167: same act-first/clear-last ordering as pendingSegment — the
+        // clear used to run before the page animation and cancelled it.
+        // 批v175 复审: boardLayout is read LIVE (VM), not keyed — keying on it
+        // restarted this effect when a chip tap flipped to list mid-animation,
+        // and the restart re-applied the step ON TOP of the chip's fresh focus
+        // (the list landed one status over). Same fix family as the settle-sync
+        // effect above; [pendingStep]'s seq makes every event restart anyway.
+        if (automationMode) {
+            // 批v161.3 R3: on the automation pane a swipe used to silently page
+            // the HIDDEN kanban behind it — drop the step there (the gesture has
+            // no meaning for the pane it actually drove). Clear before leaving
+            // or the stale step would fire on a later key change.
+            pendingStep = null
+            return@LaunchedEffect
+        }
         // A single page (tablet, or 4 columns resolving to one page) has nowhere
         // to page to — step the highlight instead of swallowing the gesture.
-        if (boardLayout == TASK_BOARD_LIST || pageCount <= 1) {
-            focusIndex = segmentStepIndex(focusIndex, step)
+        if (viewModel.settings.value.taskBoardLayout == TASK_BOARD_LIST || pageCount <= 1) {
+            viewModel.setFocusIndex(segmentStepIndex(viewModel.focusIndex.value ?: 0, step))
         } else {
             runCatching {
                 pagerState.animateScrollToPage(pageStepIndex(pagerState.currentPage, step, pageCount))
             }
         }
+        pendingStep = null
     }
     // Two-column paging must not open on a blank page: when the visible page
     // holds nothing but another status does, land on that status instead. This
@@ -314,6 +395,12 @@ fun TaskHubScreen(
     // user back off an intentionally-viewed empty column.
     var anchoredColumns by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(ui.hasLoaded, board, kanbanColumns) {
+        // 批v174 P1: the user's column choice always wins — anchoring exists
+        // only for the never-touched state (VM focus == null). This effect used
+        // to re-arm on every return-to-screen (plain remember) and, with the
+        // pager dormant on page 0 in list mode, yank the focus back to the
+        // first non-empty page.
+        if (viewModel.focusIndex.value != null) return@LaunchedEffect
         if (!ui.hasLoaded || anchoredColumns == kanbanColumns) return@LaunchedEffect
         // An empty board must not spend the one-shot: the first poll that
         // brings rows is exactly the moment the anchor exists for.
@@ -327,7 +414,7 @@ fun TaskHubScreen(
         if (visibleEmpty) {
             val page = initialKanbanPage(board, kanbanColumns)
             if (page != pagerState.currentPage) runCatching { pagerState.scrollToPage(page) }
-            focusIndex = (page * kanbanColumns).coerceIn(0, SEGMENT_ORDER.lastIndex)
+            viewModel.setFocusIndex((page * kanbanColumns).coerceIn(0, SEGMENT_ORDER.lastIndex))
         }
         anchoredColumns = kanbanColumns
     }
@@ -336,6 +423,16 @@ fun TaskHubScreen(
     // 批v161: the four-column mini overview — an ENTRY, not a layout mode (the
     // phone keeps its kanban/list shapes; this is the "see everything" glance).
     var overviewOpen by rememberSaveable { mutableStateOf(false) }
+    // 批v180-E: the floating-ball "board overview" intent — same continuous
+    // collect discipline (the ball can fire while the tab is already showing).
+    LaunchedEffect(Unit) {
+        TaskHubIntents.overview.collect { requested ->
+            if (requested) {
+                overviewOpen = true
+                TaskHubIntents.overview.value = false
+            }
+        }
+    }
     // The detail sheet holds a KEY, not a row snapshot: the 25s poll keeps
     // mutating the board, and a frozen entry would keep showing stale status
     // and stale actions (e.g. merge buttons on a task someone else already
@@ -430,6 +527,12 @@ fun TaskHubScreen(
                         { startAllTargets = viewModel.startAllTargets().ifEmpty { null } }
                     } else null,
                     onOverview = { overviewOpen = true },
+                    isListLayout = boardLayout == TASK_BOARD_LIST,
+                    onToggleLayout = {
+                        viewModel.setTaskBoardLayout(
+                            if (boardLayout == TASK_BOARD_LIST) TASK_BOARD_KANBAN else TASK_BOARD_LIST,
+                        )
+                    },
                 )
                 if (searchOpen) {
                     OutlinedTextField(
@@ -453,17 +556,30 @@ fun TaskHubScreen(
                     FailedBanner(ui = ui, onRetry = viewModel::retryFailedDevices)
                 }
                 ui.actionError?.let { error ->
-                    Text(
-                        text = stringResource(R.string.task_action_failed) + " · " + error,
-                        color = colors.danger,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+                    // 批v165 R3 (P2): the whole line was tappable-to-dismiss with
+                    // zero affordance — give it a visible ✕.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clickable { viewModel.clearActionError() },
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.task_action_failed) + " · " + error,
+                            color = colors.danger,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.common_cancel),
+                            tint = colors.danger,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
                 // Non-error outcome note (e.g. merge queued behind the folder's
                 // serial merge slot): tap to dismiss, same lifecycle as actionError.
@@ -497,7 +613,8 @@ fun TaskHubScreen(
                     )
                 }
                 // 批v161: the four-status bar is shared by both shapes — one tap
-                // jumps a phone to that status, and it doubles as list mode's tabs.
+                // opens that status's list (批v167), and it doubles as list mode's
+                // tabs.
                 TaskBoardStatusBar(
                     counts = board.counts,
                     selectedIndex = focusIndex,
@@ -655,6 +772,7 @@ fun TaskHubScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .nestedScroll(rememberSheetDragLock())
                     .padding(top = 12.dp),
             ) {
@@ -777,6 +895,9 @@ private fun ToolbarRow(
     /** M1 全部启动: non-null only when the view has todo rows and no search. */
     onStartAll: (() -> Unit)?,
     onOverview: () -> Unit,
+    /** 批v167: kanban⇄list switch — the icon names the layout you'd switch TO. */
+    isListLayout: Boolean,
+    onToggleLayout: () -> Unit,
 ) {
     val colors = CodegTheme.colors
     var filterMenu by remember { mutableStateOf(false) }
@@ -801,7 +922,9 @@ private fun ToolbarRow(
             Icon(
                 Icons.Rounded.Folder,
                 contentDescription = null,
-                tint = colors.accent,
+                // UI 克制化: static toolbar marks go neutral — accent stays
+                // reserved for active-state hints (search/filter on) and dots.
+                tint = colors.textSecondary,
                 modifier = Modifier.size(18.dp),
             )
             Text(
@@ -826,7 +949,9 @@ private fun ToolbarRow(
                 Icon(
                     Icons.Rounded.PlayArrow,
                     contentDescription = stringResource(R.string.task_start_all_title),
-                    tint = colors.accent,
+                    // UI 克制化: 全部启动 is a utility action, not the screen's one
+                    // accent CTA — toolbar icons read neutral.
+                    tint = colors.textSecondary,
                 )
             }
         }
@@ -838,13 +963,30 @@ private fun ToolbarRow(
                 tint = colors.textSecondary,
             )
         }
+        // 批v167: kanban⇄list switch, next to the overview it complements. The
+        // icon + contentDescription state the ACTION (the layout you'd land on),
+        // matching the 批v161.3 R3 "say what it does now" rule.
+        IconButton(onClick = onToggleLayout, modifier = Modifier.size(40.dp)) {
+            Icon(
+                // ViewColumn has no AutoMirrored variant (artifact-checked) — the
+                // column metaphor is direction-neutral anyway; the list icon mirrors.
+                if (isListLayout) Icons.Rounded.ViewColumn
+                else Icons.AutoMirrored.Rounded.FormatListBulleted,
+                contentDescription = stringResource(
+                    if (isListLayout) R.string.task_layout_to_kanban_cd
+                    else R.string.task_layout_to_list_cd,
+                ),
+                tint = colors.textSecondary,
+            )
+        }
         // 批v155: the board's own 新建任务 entry (web parity) — opens the
         // task-locked dispatch form sheet.
         IconButton(onClick = onNewTask, modifier = Modifier.size(40.dp)) {
             Icon(
                 Icons.Rounded.Add,
                 contentDescription = stringResource(R.string.task_new_title),
-                tint = colors.accent,
+                // UI 克制化: 新建降级为中性图标（规范 item 6）。
+                tint = colors.textSecondary,
             )
         }
         IconButton(onClick = onToggleSearch, modifier = Modifier.size(40.dp)) {
@@ -956,23 +1098,24 @@ private fun FolderOptionRow(label: String, selected: Boolean, onClick: () -> Uni
         Text(
             label,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (selected) colors.accent else colors.textPrimary,
+            // UI 克制化: selected reads via the ✓ mark on textPrimary, no accent.
+            color = colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (selected) {
-            Text("✓", color = colors.accent, style = MaterialTheme.typography.bodyMedium)
+            Text("✓", color = colors.textPrimary, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
 /**
- * 批v161: the four-status bar every board shape shares. On a phone it is the
- * kanban's page index (tap a status to jump to the page that holds it); on a
- * tablet it highlights the visible quarter; in list mode it is the tab row.
- * Counts are the pre-search sizes, so the bar keeps telling the user where
- * work is waiting even while a query filters the columns.
+ * 批v161: the four-status bar every board shape shares. Since 批v167 a tap from
+ * the kanban opens that status's LIST (one segment per view — the board flips
+ * shapes, the bar is always the tab row); in list mode it switches tabs as
+ * before. Counts are the pre-search sizes, so the bar keeps telling the user
+ * where work is waiting even while a query filters the columns.
  */
 @Composable
 private fun TaskBoardStatusBar(
@@ -990,7 +1133,6 @@ private fun TaskBoardStatusBar(
     ) {
         SEGMENT_ORDER.forEachIndexed { index, segment ->
             val isSelected = index == focused
-            val tone = segmentAccentTone(segment).composeColor(colors)
             // Two stacked lines (name over count) instead of an inline badge:
             // at 360dp each chip is ~80dp, and 等你处理 + a count side by side
             // would ellipsize the name at 1.3× font scale.
@@ -1001,8 +1143,13 @@ private fun TaskBoardStatusBar(
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (isSelected) tone.copy(alpha = 0.16f)
+                        if (isSelected) colors.selectedBg
                         else colors.bgElevated.copy(alpha = 0.55f),
+                    )
+                    .border(
+                        CodegTheme.dimens.hairlineWidth,
+                        if (isSelected) colors.selectedBorder else colors.hairline,
+                        RoundedCornerShape(10.dp),
                     )
                     .clickable { onSelect(segment) }
                     .heightIn(min = 40.dp)
@@ -1014,14 +1161,17 @@ private fun TaskBoardStatusBar(
                 Text(
                     stringResource(segment.labelRes),
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp),
-                    color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                    color = if (isSelected) colors.selectedText else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     "${counts[segment] ?: 0}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = if (isSelected) tone else colors.textTertiary,
+                    // UI 克制化: counts are data — set them in the mono family.
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = CodegMono, fontSize = 9.sp,
+                    ),
+                    color = if (isSelected) colors.selectedText else colors.textTertiary,
                     maxLines = 1,
                 )
             }
@@ -1147,7 +1297,7 @@ private fun KanbanColumn(
             ) {
                 Text(
                     stringResource(R.string.task_segment_empty),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     color = colors.textTertiary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1236,7 +1386,7 @@ private fun UnknownSectionHeader(count: Int) {
         )
         Text(
             "$count",
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = CodegMono),
             color = CodegTheme.colors.textSecondary,
         )
     }
@@ -1481,6 +1631,7 @@ private fun MiniColumn(
     onOpen: (TaskBoardEntry) -> Unit,
     onOpenConversation: (serverId: String, conversationId: Int) -> Unit,
 ) {
+    CardFontClamp {
     val colors = CodegTheme.colors
     val total = entries.size + unknown.size + conversations.size
     Column(modifier) {
@@ -1497,7 +1648,7 @@ private fun MiniColumn(
             )
             Text(
                 stringResource(segment.labelRes),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1550,11 +1701,14 @@ private fun MiniColumn(
             }
         }
     }
+    }
 }
 
 /** The smallest readable card: a status dot, two title lines, a relative time. */
 @Composable
 private fun MiniCard(entry: TaskBoardEntry, onClick: () -> Unit) {
+    // 批v171 N3e: card content ignores the user font-scale bump (see CardFontClamp).
+    CardFontClamp {
     val colors = CodegTheme.colors
     val task = entry.task
     val shape = RoundedCornerShape(8.dp)
@@ -1564,7 +1718,7 @@ private fun MiniCard(entry: TaskBoardEntry, onClick: () -> Unit) {
             .then(if (task.isArchivedLike) Modifier.alpha(0.6f) else Modifier)
             .clip(shape)
             .background(colors.bgElevated)
-            .border(1.dp, colors.textPrimary.copy(alpha = 0.10f), shape)
+            .border(CodegTheme.dimens.hairlineWidth, colors.hairline, shape)
             .clickable(onClick = onClick)
             .padding(6.dp),
     ) {
@@ -1577,7 +1731,7 @@ private fun MiniCard(entry: TaskBoardEntry, onClick: () -> Unit) {
             )
             Text(
                 task.title,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 15.sp),
                 color = colors.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1589,7 +1743,7 @@ private fun MiniCard(entry: TaskBoardEntry, onClick: () -> Unit) {
         relativeLabel(task.finishedAt ?: task.settledAt ?: task.startedAt ?: task.createdAt)?.let {
             Text(
                 it,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = colors.textTertiary,
                 maxLines = 1,
                 modifier = Modifier.padding(top = 2.dp, start = 9.dp),
@@ -1597,10 +1751,13 @@ private fun MiniCard(entry: TaskBoardEntry, onClick: () -> Unit) {
         }
     }
 }
+    }
 
 /** 批v162: the smallest session cell of the overview — accent dot + two title lines. */
 @Composable
 private fun MiniConversationCard(entry: BoardConversationEntry, onClick: () -> Unit) {
+    // 批v171 N3e: card content ignores the user font-scale bump (see CardFontClamp).
+    CardFontClamp {
     val colors = CodegTheme.colors
     val conv = entry.conversation
     val shape = RoundedCornerShape(8.dp)
@@ -1610,7 +1767,9 @@ private fun MiniConversationCard(entry: BoardConversationEntry, onClick: () -> U
             .then(if (entry.archived) Modifier.alpha(0.6f) else Modifier)
             .clip(shape)
             .background(colors.bgElevated)
-            .border(1.dp, colors.accent.copy(alpha = 0.30f), shape)
+            // UI 克制化: hairline border like every other card — the accent dot
+            // (below) is the running/state marker, not the frame.
+            .border(CodegTheme.dimens.hairlineWidth, colors.hairline, shape)
             .clickable(onClick = onClick)
             .padding(6.dp),
     ) {
@@ -1623,7 +1782,7 @@ private fun MiniConversationCard(entry: BoardConversationEntry, onClick: () -> U
             )
             Text(
                 conv.trimmedTitle ?: stringResource(R.string.session_untitled),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 15.sp),
                 color = colors.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -1635,7 +1794,7 @@ private fun MiniConversationCard(entry: BoardConversationEntry, onClick: () -> U
         relativeLabel(conv.updatedAt.toString())?.let {
             Text(
                 it,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = colors.textTertiary,
                 maxLines = 1,
                 modifier = Modifier.padding(top = 2.dp, start = 9.dp),
@@ -1643,6 +1802,7 @@ private fun MiniConversationCard(entry: BoardConversationEntry, onClick: () -> U
         }
     }
 }
+    }
 
 /** Column header: the 4dp accent bar + name + live count (+ 全部归档 on DONE). */
 @Composable
@@ -1682,7 +1842,7 @@ private fun KanbanColumnHeader(
         ) {
             Text(
                 "$count",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = CodegMono),
                 color = colors.textSecondary,
             )
         }
@@ -1737,7 +1897,8 @@ private fun TaskAccentTone.composeColor(
 private fun FailedBanner(ui: TaskHubViewModel.UiState, onRetry: () -> Unit) {
     val names = ui.deviceStates
         .filter { it.status == DeviceLoadStatus.FAILED }
-        .joinToString("、") { it.name }
+        // 批v165 R3 (P2): a CJK 、 separator leaked into English locales.
+        .joinToString(", ") { it.name }
     // 批v147 视觉规范：加载失败只允许柔和文字行，严禁红底大卡片。
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1764,11 +1925,13 @@ private fun FailedBanner(ui: TaskHubViewModel.UiState, onRetry: () -> Unit) {
 }
 
 /**
- * Web StatusChip (task-card.tsx 84-156), 1:1: live statuses are spinner text in
- * the accent colour, `awaiting_input`/`review` an outlined amber pill, `done` a
- * green pill with a check, `failed` a red pill, the rest muted — and a shelved
- * task reads as exactly that (muted + clock) whatever status is underneath.
- * An interrupted failure reads differently from an agent failure.
+ * Web StatusChip (task-card.tsx 84-156), 1:1 where the restraint spec keeps it:
+ * live statuses are a bare accent spinner over a NEUTRAL label (the spinner is
+ * the running-state dot; the text reads textSecondary), `awaiting_input`/`review`
+ * an outlined amber pill, `done` a green pill with a check, `failed` a red pill,
+ * the rest muted — and a shelved task reads as exactly that (muted + clock)
+ * whatever status is underneath. An interrupted failure reads differently from
+ * an agent failure.
  */
 @Composable
 private fun WebStatusChip(task: WorkTaskInfo) {
@@ -1782,7 +1945,7 @@ private fun WebStatusChip(task: WorkTaskInfo) {
         status.raw != null -> status.raw
         else -> stringResource(status.labelRes)
     }
-    val base = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    val base = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium)
     when {
         deferred -> ChipPill(
             bg = colors.textSecondary.copy(alpha = 0.14f), fg = colors.textSecondary,
@@ -1793,7 +1956,9 @@ private fun WebStatusChip(task: WorkTaskInfo) {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp, color = colors.accent)
-            Text(label, style = base, color = colors.accent, maxLines = 1)
+            // UI 克制化: the label goes neutral; the spinner stays accent — it is
+            // the running-state dot, and M3 control accents are protected.
+            Text(label, style = base, color = colors.textSecondary, maxLines = 1)
         }
         task.status == "awaiting_input" || task.status == "review" -> ChipPill(
             bg = colors.warning.copy(alpha = 0.05f), fg = colors.warning,
@@ -1840,7 +2005,7 @@ private fun ChipPill(
 }
 
 /** The planned start of a to-do card — the one thing on it that says something
- *  WILL happen (web ScheduleChip 375-389). */
+ *  WILL happen (web ScheduleChip 375-389). UI 克制化: neutral pill, no accent. */
 @Composable
 private fun SchedulePill(scheduledAt: String) {
     val colors = CodegTheme.colors
@@ -1848,14 +2013,14 @@ private fun SchedulePill(scheduledAt: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
-            .background(colors.accent.copy(alpha = 0.10f), RoundedCornerShape(50))
+            .background(colors.textPrimary.copy(alpha = 0.08f), RoundedCornerShape(50))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
-        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colors.accent, modifier = Modifier.size(10.dp))
+        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(10.dp))
         Text(
             relativeLabel(scheduledAt) ?: scheduledAt,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-            color = colors.accent,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+            color = colors.textSecondary,
             maxLines = 1,
         )
     }
@@ -1944,9 +2109,9 @@ private fun buildCardActions(task: WorkTaskInfo): CardActions {
                             CardAction(R.string.task_action_complete, Icons.Rounded.CheckCircle, CardAction.Kind.COMPLETE, amber = true)
                         // forge_pr: the local merge is refused server-side (web 182-191).
                         task.fromPullRequest ->
-                            CardAction(R.string.task_action_deliver_pr, Icons.Rounded.CallMade, CardAction.Kind.DELIVER_PR, amber = true)
+                            CardAction(R.string.task_action_deliver_pr, Icons.AutoMirrored.Rounded.CallMade, CardAction.Kind.DELIVER_PR, amber = true)
                         else ->
-                            CardAction(R.string.task_action_merge, Icons.Rounded.CallMerge, CardAction.Kind.MERGE, amber = true)
+                            CardAction(R.string.task_action_merge, Icons.AutoMirrored.Rounded.CallMerge, CardAction.Kind.MERGE, amber = true)
                     }
                     cardDeferToggle(task)?.let { secondaries += it }
                 }
@@ -1968,7 +2133,7 @@ private fun buildCardActions(task: WorkTaskInfo): CardActions {
     }
     // The session is offered in every status once one exists; always last.
     if (task.conversationId != null) {
-        secondaries += CardAction(R.string.task_open_session, Icons.Rounded.Chat, CardAction.Kind.OPEN_SESSION)
+        secondaries += CardAction(R.string.task_open_session, Icons.AutoMirrored.Rounded.Chat, CardAction.Kind.OPEN_SESSION)
     }
     return CardActions(primary, secondaries)
 }
@@ -1989,20 +2154,20 @@ private fun dispatchCardAction(
 /**
  * 批v162 P1: the 「会话」 tag — the one visual that says "this card is a
  * conversation, not a work task". Same capsule language as the task status
- * chip so a column reads uniformly, tinted with the app accent instead of a
- * status colour (the column already carries the status).
+ * chip so a column reads uniformly. UI 克制化: neutral grey pill + secondary
+ * text (the status colour belongs to the column, not the badge).
  */
 @Composable
 private fun ConversationTag() {
     val colors = CodegTheme.colors
     Text(
         stringResource(R.string.board_conv_badge),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
-        color = colors.accent,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+        color = colors.textSecondary,
         maxLines = 1,
         modifier = Modifier
             .clip(RoundedCornerShape(percent = 50))
-            .background(colors.accent.copy(alpha = 0.14f))
+            .background(colors.textPrimary.copy(alpha = 0.08f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
 }
@@ -2013,7 +2178,7 @@ private fun ConversationFlag(label: String) {
     val colors = CodegTheme.colors
     Text(
         label,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
         color = colors.textTertiary,
         maxLines = 1,
         modifier = Modifier
@@ -2043,33 +2208,42 @@ private fun ConversationCardWeb(
     onRemove: () -> Unit,
     onSetStatus: (ConversationStatus) -> Unit,
 ) {
+    // 批v171 N3e: card content ignores the user font-scale bump (see CardFontClamp).
+    CardFontClamp {
     val conv = entry.conversation
     val colors = CodegTheme.colors
     var menuOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
-    val metaStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
+    val metaStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp)
     val cardShape = RoundedCornerShape(if (compact) 14.dp else 16.dp)
     // "Running" is the server's persisted flag; live is the connection table.
     // Only the pair (flag running, nothing attached) is worth a warning — a
     // completed row is simply not live and must not be called disconnected.
-    val disconnected = conv.status == ConversationStatus.IN_PROGRESS && !entry.live
+    // 批v165 R3 (P2): delegation children are HIDDEN by the pet snapshot while
+    // they work (pet.rs) — an in_progress delegate row with live=false is
+    // normal, and the badge must not cry 已断开 at a healthy sub-session.
+    // 批v165 R5: a never-prompted row is BORN in_progress but sits in 待办 by
+    // derivation — it is not a disconnect, don't badge it. Only a card in the
+    // running column can claim the warning.
+    val disconnected = conv.status == ConversationStatus.IN_PROGRESS &&
+        !entry.live && conv.kind != "delegate" &&
+        conversationSegmentOf(entry) == TaskSegment.RUNNING
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (entry.archived) Modifier.alpha(0.6f) else Modifier)
             .clip(cardShape)
             .background(colors.bgElevated)
-            // A softer, accent-tinted border instead of the task card's neutral
-            // one: colour + the 会话 tag are what separate the two card kinds at
-            // a glance, before the text is read.
-            .border(1.dp, colors.accent.copy(alpha = 0.26f), cardShape)
+            // UI 克制化: same hairline border as the task card — the two card
+            // kinds now separate via the 会话 tag, not a coloured frame.
+            .border(CodegTheme.dimens.hairlineWidth, colors.hairline, cardShape)
             .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
             .padding(if (compact) 10.dp else 12.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Icon(
-                Icons.Rounded.Chat,
+                Icons.AutoMirrored.Rounded.Chat,
                 contentDescription = null,
                 tint = colors.accent.copy(alpha = 0.85f),
                 modifier = Modifier
@@ -2079,7 +2253,7 @@ private fun ConversationCardWeb(
             Text(
                 conv.trimmedTitle ?: stringResource(R.string.session_untitled),
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 17.sp,
+                    fontSize = 14.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp,
                 ),
                 color = if (conv.trimmedTitle == null) colors.textSecondary else colors.textPrimary,
                 maxLines = 2,
@@ -2136,7 +2310,7 @@ private fun ConversationCardWeb(
                     onClick = onOpen,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) {
-                    Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(14.dp))
                     Text(
                         stringResource(R.string.board_conv_open),
                         style = MaterialTheme.typography.labelMedium,
@@ -2145,25 +2319,34 @@ private fun ConversationCardWeb(
                 }
                 Spacer(Modifier.weight(1f))
                 Box {
+                    // 批v165 R3 (P2): 48dp touch target — the 32dp circle stays the
+                    // VISUAL; the tappable area extends to Material minimum around
+                    // it (this sits next to dense actions on a compact card).
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, colors.textPrimary.copy(alpha = 0.18f), CircleShape)
+                            .minimumInteractiveComponentSize()
                             .clickable { menuOpen = true },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Rounded.MoreHoriz,
-                            contentDescription = stringResource(R.string.task_more_actions),
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .border(1.dp, colors.textPrimary.copy(alpha = 0.18f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreHoriz,
+                                contentDescription = stringResource(R.string.task_more_actions),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.board_conv_open)) },
-                            leadingIcon = { Icon(Icons.Rounded.Chat, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null) },
                             onClick = { menuOpen = false; onOpen() },
                         )
                         DropdownMenuItem(
@@ -2267,6 +2450,7 @@ private fun ConversationCardWeb(
         )
     }
 }
+    }
 
 /**
  * 批v160 W5: the web TaskCard (task-card.tsx), 1:1 where the Android wire
@@ -2288,12 +2472,14 @@ private fun TaskCardWeb(
     onOpenSession: (serverId: String, conversationId: Int) -> Unit,
     onAction: (ConfirmAction) -> Unit,
 ) {
+    // 批v171 N3e: card content ignores the user font-scale bump (see CardFontClamp).
+    CardFontClamp {
     val task = entry.task
     val colors = CodegTheme.colors
     var menuOpen by remember { mutableStateOf(false) }
     val actions = buildCardActions(task)
-    val metaStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)
-    val monoStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+    val metaStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp)
+    val monoStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontFamily = FontFamily.Monospace)
     val cardShape = RoundedCornerShape(if (compact) 14.dp else 16.dp)
     Column(
         modifier = Modifier
@@ -2301,7 +2487,7 @@ private fun TaskCardWeb(
             .then(if (task.isArchivedLike) Modifier.alpha(0.6f) else Modifier)
             .clip(cardShape)
             .background(colors.bgElevated)
-            .border(1.dp, colors.textPrimary.copy(alpha = 0.15f), cardShape)
+            .border(CodegTheme.dimens.hairlineWidth, colors.hairline, cardShape)
             .combinedClickable(onClick = onOpenDetail, onLongClick = { menuOpen = true })
             .padding(if (compact) 10.dp else 12.dp),
     ) {
@@ -2329,7 +2515,7 @@ private fun TaskCardWeb(
             Text(
                 task.title,
                 style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 17.sp,
+                    fontSize = 14.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp,
                 ),
                 color = colors.textPrimary,
                 maxLines = 2,
@@ -2391,7 +2577,7 @@ private fun TaskCardWeb(
             task.resultSummary?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     it,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
                     color = colors.textSecondary,
                     maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
@@ -2433,20 +2619,27 @@ private fun TaskCardWeb(
                         // a superset — nothing is lost except the circles).
                         if (actions.secondaries.isNotEmpty() || task.conversationId != null) {
                             if (actions.primary == null) Spacer(Modifier.weight(1f))
+                            // 批v165 R3 (P2): 48dp touch target around the 32dp circle.
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, colors.textPrimary.copy(alpha = 0.18f), CircleShape)
+                                    .minimumInteractiveComponentSize()
                                     .clickable { menuOpen = true },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    Icons.Rounded.MoreHoriz,
-                                    contentDescription = stringResource(R.string.task_more_actions),
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .border(1.dp, colors.textPrimary.copy(alpha = 0.18f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.MoreHoriz,
+                                        contentDescription = stringResource(R.string.task_more_actions),
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     } else if (actions.secondaries.isNotEmpty()) {
@@ -2471,8 +2664,12 @@ private fun TaskCardWeb(
         )
     }
 }
+    }
 
-/** The one filled primary pill of a card footer; danger/amber keep their tints. */
+/** The card footer's primary pill — ghost (hairline stroke + faint tint), since
+ *  a screenful of cards each carrying a solid accent violates the 10% rule;
+ *  danger/amber keep their semantic tints. The detail sheet's primary (ZoneFilled)
+ *  stays filled — one accent CTA per surface. */
 @Composable
 private fun CardPrimaryPill(
     action: CardAction,
@@ -2481,23 +2678,34 @@ private fun CardPrimaryPill(
     onClick: () -> Unit,
 ) {
     val colors = CodegTheme.colors
+    // UI 克制化: non-danger primaries ghost out (InsightKit capsule language at
+    // pill size); the border only rides the ghost branch.
+    val ghost = !action.danger && !action.amber
+    val pillShape = RoundedCornerShape(8.dp)
     val bg = when {
         action.danger -> colors.danger.copy(alpha = 0.14f)
         action.amber -> colors.warning.copy(alpha = 0.16f)
-        else -> colors.accent
+        else -> colors.textPrimary.copy(alpha = 0.06f)
     }
     val fg = when {
         action.danger -> colors.danger
         action.amber -> colors.warning
-        else -> colors.onAccent
+        else -> colors.textPrimary
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
             .heightIn(min = 32.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(pillShape)
             .background(bg)
+            .then(
+                if (ghost) {
+                    Modifier.border(CodegTheme.dimens.hairlineWidth, colors.surfaceStroke, pillShape)
+                } else {
+                    Modifier
+                },
+            )
             // 批v161.1 Bug B: a disabled pill used to look exactly like an
             // enabled one — the tap died with zero feedback. Dim it.
             .alpha(if (enabled) 1f else 0.38f)
@@ -2520,21 +2728,28 @@ private fun CardPrimaryPill(
 private fun CardIconAction(action: CardAction, enabled: Boolean, onClick: () -> Unit) {
     val colors = CodegTheme.colors
     val tint = if (action.danger) colors.danger else colors.textSecondary
+    // 批v165 R3 (P2): 48dp touch target around the 32dp visual circle.
     Box(
         modifier = Modifier
-            .size(32.dp)
-            .clip(CircleShape)
-            .border(1.dp, colors.textPrimary.copy(alpha = 0.18f), CircleShape)
-            .alpha(if (enabled) 1f else 0.38f)
+            .minimumInteractiveComponentSize()
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            action.icon,
-            contentDescription = stringResource(action.labelRes),
-            tint = tint,
-            modifier = Modifier.size(15.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .border(1.dp, colors.textPrimary.copy(alpha = 0.18f), CircleShape)
+                .alpha(if (enabled) 1f else 0.38f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                action.icon,
+                contentDescription = stringResource(action.labelRes),
+                tint = tint,
+                modifier = Modifier.size(15.dp),
+            )
+        }
     }
 }
 
@@ -2832,7 +3047,7 @@ private fun TaskDetailSheet(
             task.conversationId?.let { convId ->
                 TextButton(onClick = { onOpenSession(entry.serverId, convId) }) {
                     Icon(
-                        Icons.Rounded.Chat,
+                        Icons.AutoMirrored.Rounded.Chat,
                         contentDescription = null,
                         tint = colors.accent,
                         modifier = Modifier.size(15.dp),
@@ -2931,9 +3146,9 @@ private fun DetailZonePanel(
                         (task.changedFileCount ?: -1) == 0 ->
                             Triple(R.string.task_action_complete, Icons.Rounded.CheckCircle, ConfirmAction.COMPLETE(entry))
                         task.fromPullRequest ->
-                            Triple(R.string.task_action_deliver_pr, Icons.Rounded.CallMade, ConfirmAction.DELIVER_PR(entry))
+                            Triple(R.string.task_action_deliver_pr, Icons.AutoMirrored.Rounded.CallMade, ConfirmAction.DELIVER_PR(entry))
                         else ->
-                            Triple(R.string.task_action_merge, Icons.Rounded.CallMerge, ConfirmAction.MERGE(entry))
+                            Triple(R.string.task_action_merge, Icons.AutoMirrored.Rounded.CallMerge, ConfirmAction.MERGE(entry))
                     }
                     ZoneFilled(primary.first, primary.second, busy, modifier = Modifier.weight(1f)) {
                         onAction(primary.third)
@@ -2946,7 +3161,7 @@ private fun DetailZonePanel(
                     // The alternative delivery path: a normal task can still be
                     // turned into a PR instead of merging (web offers both).
                     if (!task.fromPullRequest && (task.changedFileCount ?: -1) != 0) {
-                        ZoneGhost(R.string.task_action_deliver_pr, Icons.Rounded.CallMade, busy) {
+                        ZoneGhost(R.string.task_action_deliver_pr, Icons.AutoMirrored.Rounded.CallMade, busy) {
                             onAction(ConfirmAction.DELIVER_PR(entry))
                         }
                     }
@@ -3034,12 +3249,18 @@ private fun ZoneRow(content: @Composable RowScope.() -> Unit) {
 private fun ZoneFilled(
     labelRes: Int,
     icon: ImageVector,
-    enabled: Boolean,
+    // 批v167 ROOT FIX: callers hold the shared busy gate, so the param is named
+    // for what they pass. It used to be `enabled` and DetailZonePanel handed it
+    // `busy` straight — polarity inverted, every zone button sat dead at alpha
+    // 0.38 while idle and only lit up when some OTHER action was in flight.
+    // Deriving enabled here makes that mistake unrepresentable.
+    busy: Boolean,
     danger: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = CodegTheme.colors
+    val enabled = !busy
     val bg = if (danger) colors.danger else colors.accent
     val fg = if (danger) colors.onAccent else colors.onAccent
     Row(
@@ -3070,12 +3291,14 @@ private fun ZoneFilled(
 private fun ZoneGhost(
     labelRes: Int,
     icon: ImageVector,
-    enabled: Boolean,
+    // 批v167: same polarity fix as [ZoneFilled] — callers pass the busy gate.
+    busy: Boolean,
     danger: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val colors = CodegTheme.colors
+    val enabled = !busy
     val tint = if (danger) colors.danger else colors.textSecondary
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -3331,7 +3554,15 @@ private fun DiffSection(detail: TaskHubViewModel.TaskDetail, onLoadDiff: () -> U
                 }
             }
             detail.diffLoading -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            detail.diffError != null -> Text(detail.diffError, color = colors.danger, style = MaterialTheme.typography.labelSmall)
+            detail.diffError != null -> Column {
+                // 批v167: the error row used to be a dead end — the message said
+                // "请重试" but only the (pre-error) else branch offered the load
+                // button, and the VM guard blocked a refetch. Retry now.
+                Text(detail.diffError, color = colors.danger, style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = onLoadDiff, contentPadding = PaddingValues(0.dp)) {
+                    Text(stringResource(R.string.task_action_retry), style = MaterialTheme.typography.labelMedium)
+                }
+            }
             else -> TextButton(onClick = onLoadDiff, contentPadding = PaddingValues(0.dp)) {
                 Text(stringResource(R.string.task_load_diff), style = MaterialTheme.typography.labelMedium)
             }
@@ -3758,6 +3989,18 @@ private fun EditTaskSheet(
     // keying by it.name would never preselect and would write "CLAUDE_CODE"
     // back into the config on save.
     var agentWire by rememberSaveable(key = "edit-agent-${task.id}") { mutableStateOf(task.configAgentType.orEmpty()) }
+    // 批v166: 模型/推理强度 rows — prefilled from the task's pinned config so an
+    // untouched save re-sends it byte-identical; a pick overrides the base key
+    // at merge time. The probe uses the EFFECTIVE agent (explicit pick, else
+    // the project default), the same rule the dispatch form applies.
+    // 批v194: the permission mode joins the editable set — the sheet seeds the
+    // task's current mode so an untouched save passes it through unchanged.
+    val optionsState = remember(task.id) {
+        AgentOptionsRowsState(task.configValues, initialModeId = task.configModeId)
+    }
+    val editFolder = targets.folders.firstOrNull { it.id == task.folderId }
+    val probeAgent = AgentType.fromWire(agentWire).takeIf { it != AgentType.UNKNOWN }
+        ?: editFolder?.defaultAgentType?.takeIf { it != AgentType.UNKNOWN }
     // R1B #8 / R4 P2-1: also re-run when a previous load FAILED (the sheet is
     // the only surface that can recover the agent list from here). The error
     // clause used to gate the retry out of existence — error != null is exactly
@@ -3793,6 +4036,10 @@ private fun EditTaskSheet(
             Modifier
                 .fillMaxWidth()
                 .nestedScroll(rememberSheetDragLock())
+                // 批v179: the description field grows unbounded (no maxLines), so
+                // the column must scroll — long text used to overflow the sheet
+                // and strand the save button below the fold.
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(top = 12.dp, bottom = 24.dp),
         ) {
@@ -3843,6 +4090,20 @@ private fun EditTaskSheet(
                 selectedId = agentWire.ifBlank { null },
                 onSelect = { wire -> agentWire = wire ?: "" },
             )
+            // 批v166: the model/reasoning rows the create form has — an edit can
+            // finally re-pin the model instead of silently keeping (or, after a
+            // redispatch, losing) the old one. 批v194: the mode row joins — the
+            // Plan/Build/Yolo switch is editable here at last; the seed keeps an
+            // untouched save on the task's current mode.
+            AgentOptionsRows(
+                state = optionsState,
+                serverId = entry.serverId,
+                agent = probeAgent,
+                workingDir = editFolder?.path,
+                probe = viewModel::probeAgentOptions,
+                providerModels = viewModel::modelProviderEntries,
+                showPermissionMode = true,
+            )
             Text(
                 stringResource(R.string.task_edit_note),
                 style = MaterialTheme.typography.labelSmall,
@@ -3884,9 +4145,22 @@ private fun EditTaskSheet(
                         val config = app.codeg.android.core.data.DispatchPipeline.taskConfig(
                             description = description.trim(),
                             agentTypeWire = agent,
-                            modeId = task.configModeId,
+                            // 批v194: the sheet's mode pick wins; an untouched sheet
+                            // (pick still null) passes the task's current mode through.
+                            // R1-B: a pick validated against the probed agent's modes
+                            // (the probe drops a stale seed); the raw task fallback
+                            // stays as-is — the server owns final validation there.
+                            modeId = optionsState.modeId
+                                ?.takeIf { id -> optionsState.snapshot?.modes?.availableModes.orEmpty().any { it.id == id } }
+                                ?: task.configModeId,
                             baseBranch = task.configBaseBranch,
-                            configValues = task.configValues,
+                            // 批v166: picks win over the pinned config per key; an
+                            // untouched sheet re-sends the base values unchanged.
+                            // Edge kept from v155: after an agent switch the row
+                            // shows the new agent's current value but an un-picked
+                            // old model key still passes through — pick explicitly
+                            // to override it.
+                            configValues = task.configValues + optionsState.picksSnapshot(),
                         )
                         viewModel.updateTask(
                             entry.serverId,

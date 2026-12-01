@@ -48,6 +48,12 @@ class ServerRepository @Inject constructor(
         serverStore.update(id) { it.copy(visible = visible) }
     }
 
+    /** 批v200 (R7 🟡): the hide path — flag flip and the selected-device
+     *  fallback are ONE DataStore edit (see [ServerStore.hideAndReselect]). */
+    suspend fun hideAndReselect(id: String) {
+        serverStore.hideAndReselect(id)
+    }
+
     /** Opt a device out of (or back into) the "All devices" aggregate feeds. The
      *  device stays in the bar and can still be opened on its own (batch v137). */
     suspend fun setIncludeInAll(id: String, include: Boolean) {

@@ -16,14 +16,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -84,16 +86,19 @@ import app.codeg.android.core.datastore.SESSION_CHIP_PROJECTS
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.designsystem.component.GlobalDeviceBar
 import app.codeg.android.core.designsystem.theme.CodegTheme
+import app.codeg.android.core.designsystem.theme.InterfaceFontScale
 import app.codeg.android.feature.activity.ActivityScreen
 import app.codeg.android.feature.floatingball.FloatingBallHost
 import app.codeg.android.feature.floatingball.FloatingBallSettingsBus
 import app.codeg.android.feature.floatingball.floatBallSizeDp
 import app.codeg.android.feature.floatingball.stepFontScale
 import app.codeg.android.feature.inbox.InboxScreen
+import app.codeg.android.feature.projects.CommonDirsRoute
 import app.codeg.android.feature.projects.ProjectDetailScreen
 import app.codeg.android.feature.quick.QuickActionViewModel
 import app.codeg.android.feature.quick.QuickIdeaSheet
 import app.codeg.android.feature.quick.QuickNewSessionSheet
+import app.codeg.android.feature.quick.QuickSaveSheet
 import app.codeg.android.feature.quick.QuickTaskSheet
 import app.codeg.android.feature.quick.RecentSessionPickerSheet
 import app.codeg.android.feature.search.SearchScreen
@@ -105,8 +110,11 @@ import app.codeg.android.feature.server.ServerListScreen
 import app.codeg.android.feature.sessiondetail.SessionDetailScreen
 import app.codeg.android.feature.sessions.ProjectFilterSheet
 import app.codeg.android.feature.sessions.SessionListScreen
+import app.codeg.android.feature.sessions.SessionSwipeAction
+import app.codeg.android.feature.sessions.swipeActionLabelRes
 import app.codeg.android.feature.sessions.nextProjectFilter
 import app.codeg.android.feature.taskhub.TaskHubScreen
+import app.codeg.android.feature.taskhub.TaskHubIntents
 
 /**
  * Bottom-navigation destinations (批v152 five-tab bar: 动态 | 会话 | 收件箱 |
@@ -128,7 +136,11 @@ enum class HomeTab(
     ACTIVITY("activity", R.string.tab_activity, Icons.Outlined.Bolt, Icons.Rounded.Bolt),
     CHATS("chats", R.string.tab_chats, Icons.Outlined.Forum, Icons.Rounded.Forum),
     INBOX("inbox", R.string.tab_inbox, Icons.Outlined.Inbox, Icons.Rounded.Inbox),
-    TASKS("tasks", R.string.tab_tasks, Icons.Outlined.Assignment, Icons.Rounded.Assignment),
+    TASKS("tasks", R.string.tab_tasks, Icons.AutoMirrored.Outlined.Assignment, Icons.AutoMirrored.Rounded.Assignment),
+    // 批v180-B: the opt-in sixth tab — same devices-overview as the 文件 push
+    // (ROUTE_FOLDERS). Route string is persisted (HOME_TAB_ROUTES/tab order), so
+    // it must never change.
+    DEVICES("devices", R.string.tab_devices, Icons.Outlined.FolderOpen, Icons.Rounded.FolderOpen),
     SETTINGS("settings", R.string.tab_settings, Icons.Outlined.Settings, Icons.Rounded.Settings);
 
     companion object {
@@ -153,9 +165,17 @@ enum class HomeTab(
  * would let the user lock himself out of every other tab. Because SETTINGS can
  * never be filtered out, the result is guaranteed non-empty.
  */
-internal fun visibleTabs(savedOrder: List<String>, hidden: List<String>): List<HomeTab> {
+internal fun visibleTabs(
+    savedOrder: List<String>,
+    hidden: List<String>,
+    // 批v180-B: DEVICES is opt-in (default OFF) — callers from the shell pass the
+    // live setting; the default keeps the historical two-arg tests meaningful.
+    devicesTabEnabled: Boolean = false,
+): List<HomeTab> {
     val hiddenSet = hidden.toSet() - HomeTab.SETTINGS.route
-    return HomeTab.orderedBy(savedOrder).filterNot { it.route in hiddenSet }
+    return HomeTab.orderedBy(savedOrder)
+        .filterNot { it.route in hiddenSet }
+        .filter { it != HomeTab.DEVICES || devicesTabEnabled }
 }
 
 /** 批v152: the cold-start tab, constrained to the visible set — a hidden start
@@ -163,6 +183,28 @@ internal fun visibleTabs(savedOrder: List<String>, hidden: List<String>): List<H
  *  route as the NavHost start destination. */
 internal fun resolveStartTab(savedStart: String?, tabs: List<HomeTab>): HomeTab =
     tabs.firstOrNull { it == HomeTab.byRoute(savedStart) } ?: tabs.firstOrNull() ?: HomeTab.ACTIVITY
+
+/**
+ * 批v180-A: the devices overview with its navigation wiring. Folder taps carry
+ * the owning device's serverId (page-pinned detail, 批v176 semantics); the
+ * "all files" row opens the ephemeral browser (folderId = -1 + home + serverId).
+ * Shared by the ROUTE_FOLDERS push and the HomeTab.DEVICES tab (批v180-B).
+ */
+@Composable
+private fun DevicesOverviewNav(nav: androidx.navigation.NavHostController) {
+    ProjectListScreen(
+        onOpenFolder = { id, serverId ->
+            if (serverId == null) {
+                nav.navigate("project/$id")
+            } else {
+                nav.navigate("project/$id?serverId=${android.net.Uri.encode(serverId)}")
+            }
+        },
+        onBrowseAll = { serverId, home ->
+            nav.navigate("project/-1?path=${android.net.Uri.encode(home)}&serverId=${android.net.Uri.encode(serverId)}")
+        },
+    )
+}
 
 private const val ROUTE_SERVERS = "servers"
 private const val ROUTE_EDITOR = "editor"
@@ -172,6 +214,8 @@ private const val ROUTE_NEW_TASK = "conversation_new"
 // destination now, entered by push from the chats/activity bookmark and the
 // project filter sheet.
 private const val ROUTE_SESSION_PROJECTS = "session_projects"
+// 批v176: 常用目录 per-device bindings, pushed from the file screen ⋯ menu and Settings.
+private const val ROUTE_COMMON_DIRS = "common_dirs"
 
 // Demoted former tabs, now full-screen pushes. The strings MUST stay stable:
 // persisted homeTabOrder/startTab entries, codeg://tab/ deep links and floating
@@ -301,8 +345,13 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // already in the saved order / start tab (no default-order flash on cold start).
     val settingsLoaded by appViewModel.settingsLoaded.collectAsStateWithLifecycle()
     val appSettings by appViewModel.settings.collectAsStateWithLifecycle()
-    val homeTabs = remember(appSettings.homeTabOrder, appSettings.hiddenHomeTabs) {
-        visibleTabs(appSettings.homeTabOrder, appSettings.hiddenHomeTabs)
+    // 批v172 D3: per-interface font scales (0 = follow global). "session" covers
+    // the dynamic tab family (activity / chats / search / session detail).
+    val sessionFontScale = appSettings.sessionFontScale
+    val inboxFontScale = appSettings.inboxFontScale
+    val taskhubFontScale = appSettings.taskhubFontScale
+    val homeTabs = remember(appSettings.homeTabOrder, appSettings.hiddenHomeTabs, appSettings.devicesTabEnabled) {
+        visibleTabs(appSettings.homeTabOrder, appSettings.hiddenHomeTabs, appSettings.devicesTabEnabled)
     }
     // The start destination is bound once per shell lifetime: NavHost rebuilds (and
     // wipes) the whole graph when startDestination changes, so a runtime edit must
@@ -379,6 +428,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     var showQuickHandoff by rememberSaveable { mutableStateOf(false) }
     // 批v151: ball "quickNewSession" — the global new-session sheet (P6).
     var showQuickNewSession by rememberSaveable { mutableStateOf(false) }
+    // 批v172 D7: the quick-save-to-markdown sheet (ball + workbench card +
+    // inbox long-press hosts it separately for prefilled ideas).
+    var showQuickSave by rememberSaveable { mutableStateOf(false) }
     // 每次打开快照一个 token：派发/保存的完成回调可能在 sheet 被关掉、又被重新
     // 打开之后才迟到（VM 协程持有旧闭包）。旧 token 与当前不一致时只弹回执，
     // 不关掉用户刚打开的新 sheet。两个 sheet 分开计数——共用计数器时后开的会
@@ -389,7 +441,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // Single-flight for the aggregate row tap (leave All → select device → push the
     // conversation). Double-taps would otherwise stack two detail pages resolved
     // against whichever selection landed last.
-    var handoffInFlight by remember { mutableStateOf(false) }
+    // R11 #6 / R12 #4: saveable — a rotation landing mid-handoff used to reset
+    // the single-flight gate, letting a second handoff start against the first
+    // one's still-unlanded DataStore write.
+    var handoffInFlight by rememberSaveable { mutableStateOf(false) }
 
     // Single-flight "select the owning device, then open something on it" (v134).
     // The selection write suspends, so while it runs the user can switch devices or
@@ -450,7 +505,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         // Marked only for a REAL open: re-triggering the conversation already
         // on screen must not bump its "recent" timestamp again.
         if (ownerId != null) appViewModel.markSessionRead("$ownerId:$conversationId")
-        val route = if (ownerId != null) "conversation/$conversationId?serverId=$ownerId"
+        // 批v200 (R11 #10): server_id is an arbitrary string (config-sync import) —
+        // an unencoded `&`/`?` would truncate/deroute the argument.
+        val route = if (ownerId != null) "conversation/$conversationId?serverId=${android.net.Uri.encode(ownerId)}"
         else "conversation/$conversationId"
         if (replaceTop && isConversationDetailRoute(top?.destination?.route) && top != null) {
             // popUpTo by destination id: every detail entry shares the destination, so
@@ -811,7 +868,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     } else Modifier
 
     // Handle incoming codeg:// deep links.
-    val pendingLink by app.codeg.android.core.common.DeepLinkBus.pending.collectAsStateWithLifecycle()
+    // R12: the bus is a FIFO queue now — key the effect on the HEAD so a link
+    // tapped while one is still navigating queues instead of overwriting it.
+    val pendingLinks by app.codeg.android.core.common.DeepLinkBus.pending.collectAsStateWithLifecycle()
+    val pendingLink = pendingLinks.firstOrNull()
     androidx.compose.runtime.LaunchedEffect(pendingLink) {
         val route = pendingLink ?: return@LaunchedEffect
         fun toTab(it: HomeTab) = jumpToTab(it)
@@ -826,6 +886,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 "activity" -> toTab(HomeTab.ACTIVITY)
                 "inbox" -> toTab(HomeTab.INBOX)
                 "tasks" -> toTab(HomeTab.TASKS)
+                // 批v200 (R11 #7): DEVICES is a first-class persisted tab route —
+                // old notifications/external entries carrying it must not no-op.
+                "devices" -> if (appSettings.devicesTabEnabled) toTab(HomeTab.DEVICES) else pushSurface(ROUTE_FOLDERS)
                 "search" -> pushSurface(ROUTE_SEARCH)
                 "settings" -> toTab(HomeTab.SETTINGS)
                 else -> {}
@@ -834,11 +897,24 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 // 批v160 W8: notification links carry the OWNING device — switch to
                 // it first (same single-flight dance as every cross-device open),
                 // otherwise server-local ids resolve against the wrong device.
-                // Unknown / stale device ids degrade to the legacy selected-device
-                // open (target = null).
-                val target = route.serverId?.takeIf { s -> servers.any { it.id == s } }
-                if (target != null && target != selectedProfile?.id) {
-                    handoffTo(target) { openConversationAndMark(target, route.id) }
+                // 批v200 (R8 🟠1 + R11 #5): validate against ALL saved devices
+                // (hidden ones too) — the visible `servers` param is empty when
+                // every device is hidden (a persistent state), and a link to a
+                // hidden-but-existing device is still legitimately openable. A
+                // link from a DELETED device abandons the jump (lands on Chats)
+                // instead of opening the WRONG same-id session on the selected
+                // device; the empty-store cold-start race keeps the legacy path.
+                val all = appViewModel.allServers.value.orEmpty()
+                val target = route.serverId?.takeIf { s -> all.any { it.id == s } }
+                if (route.serverId != null && target == null && all.isNotEmpty()) {
+                    jumpToTab(HomeTab.CHATS)
+                } else if (target != null && target != selectedProfile?.id) {
+                    // 批v200 (R11 #2): a deep link consumed while a handoff is
+                    // in flight must not vanish — the rejected tap falls back
+                    // to the Chats tab so SOMETHING happens.
+                    if (!handoffTo(target) { openConversationAndMark(target, route.id) }) {
+                        jumpToTab(HomeTab.CHATS)
+                    }
                 } else {
                     openConversationAndMark(target, route.id)
                 }
@@ -861,14 +937,23 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // The conversation the DETAIL on top is showing (null on tabs / composer / elsewhere).
     // The quick-switch rings and the list cycler need "where am I now" — the list
     // registrations can't answer it once the detail replaced the list (v136).
-    fun currentConversationRef(): app.codeg.android.core.datastore.SessionRef? {
+    // 批v200 (R1 🟡10): [fallbackToSelection] — the SUPPRESSION mirror passes
+    // false. Borrowing the selected device would mirror (selectedDevice, id)
+    // for a bare deep link / death-restore and could suppress device A's alert
+    // for the same local conversation id while the user actually looks at B's
+    // (宁漏勿误 for the mirror only). The navigation dedup callers keep the
+    // fallback — its quick-switch contract predates the mirror.
+    fun currentConversationRef(fallbackToSelection: Boolean = true): app.codeg.android.core.datastore.SessionRef? {
         val top = nav.currentBackStackEntry ?: return null
         if (!isConversationDetailRoute(top.destination.route)) return null
         val id = top.arguments?.getInt("id") ?: return null
+        val arg = top.arguments?.getString("serverId")
+        if (arg != null) return app.codeg.android.core.datastore.SessionRef(arg, id)
+        if (!fallbackToSelection) return null
         // A detail restored from a deep link / process death may have no serverId arg;
         // fall back to the live selection the same way openConversationAndMark does, or
         // a quick switch could hand out the conversation already on screen.
-        val device = top.arguments?.getString("serverId") ?: selectedProfile?.id ?: return null
+        val device = selectedProfile?.id ?: return null
         return app.codeg.android.core.datastore.SessionRef(device, id)
     }
 
@@ -880,7 +965,9 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // suppressed the same way.
     LaunchedEffect(nav) {
         nav.currentBackStackEntryFlow.collect {
-            app.codeg.android.core.notify.ForegroundConversation.set(currentConversationRef())
+            app.codeg.android.core.notify.ForegroundConversation.set(
+                currentConversationRef(fallbackToSelection = false),
+            )
             app.codeg.android.core.notify.ForegroundBoard.set(
                 it.destination.route == HomeTab.TASKS.route,
             )
@@ -1032,31 +1119,59 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         }
     }
 
+    // 批v172c 审查R2-3: the one common closer for all five shell-level sheets.
+    val closeQuickSheets: () -> Unit = {
+        showQuickIdea = false
+        showQuickTask = false
+        showQuickHandoff = false
+        showQuickNewSession = false
+        showQuickSave = false
+    }
+
     val onBallAction: (String) -> Unit = { id ->
         when (id) {
             "newSession" -> openNewTask()
             // 批v150 quick-center actions (panel 2×2 cards): idea/task/handoff
             // open shell-level sheets; search is the demoted push surface.
-            "quickIdea" -> showQuickIdea = true
-            // quickTask/quickNewSession 共用宿主 B（QuickActionViewModel）——互斥
-            // 打开（第1轮派发审查修正）：一张 sheet 的 loadTarget 会清掉另一张
-            // 正在填的目录/Agent 列表，不能同屏叠开。
-            "quickTask" -> { showQuickNewSession = false; showQuickTask = true }
-            "quickHandoff" -> showQuickHandoff = true
+            // 批v172c 审查R2-3: 五张 shell 级 sheet 统一「开一张、关其余四张」
+            // 的互斥闭包——运行期 sheet scrim 本就挡住了 activity 窗口（叠开
+            // 不可达），但零散的关集是埋雷：新入口一加就会两开。
+            "quickIdea" -> { closeQuickSheets(); showQuickIdea = true }
+            // quickTask/quickNewSession 共用宿主 B（QuickActionViewModel）——
+            // 一张 sheet 的 loadTarget 会清掉另一张正在填的目录/Agent 列表。
+            "quickTask" -> { closeQuickSheets(); showQuickTask = true }
+            "quickHandoff" -> { closeQuickSheets(); showQuickHandoff = true }
             "quickSearch" -> pushSurface(ROUTE_SEARCH)
             // 批v151: global new-session sheet — pick device, then folder, then jump.
-            "quickNewSession" -> { showQuickTask = false; showQuickNewSession = true }
+            "quickNewSession" -> { closeQuickSheets(); showQuickNewSession = true }
+            // 批v172 D7: quick-save is sheet-hosted like the other quick-center
+            // actions; own VM (no host-B contention), still one sheet at a time.
+            "quickSave" -> { closeQuickSheets(); showQuickSave = true }
             // 批v152: Chats is a tab again — the ball entry goes through enterTab
             // (All-devices on entry); folders/search stay pushes. 批v160: the ball
             // is free navigation — never records, clears any pending return.
             "tabChats" -> freeTab(HomeTab.CHATS)
             "tabFolders" -> pushSurface(ROUTE_FOLDERS)
+            // 批v180-B: the devices overview joins the ball catalog (same surface
+            // as tabFolders — the ball entry predates the tab and stays a push).
+            "devicesOverview" -> pushSurface(ROUTE_FOLDERS)
             "tabActivity" -> freeTab(HomeTab.ACTIVITY)
             "tabSearch" -> pushSurface(ROUTE_SEARCH)
             "tabSettings" -> freeTab(HomeTab.SETTINGS)
             // 批v151: the two remaining quick-entry tabs join the ball catalog.
             "tabInbox" -> freeTab(HomeTab.INBOX)
             "tabTasks" -> freeTab(HomeTab.TASKS)
+            // 批v180-E: the board overview + automations pane join the catalog —
+            // freeTab keeps the ball's free-navigation discipline; the intents are
+            // one-shot flags the board consumes even when the tab is already up.
+            "tasksOverview" -> {
+                freeTab(HomeTab.TASKS)
+                TaskHubIntents.openOverview()
+            }
+            "taskAutomations" -> {
+                freeTab(HomeTab.TASKS)
+                TaskHubIntents.openAutomations()
+            }
             "toggleThemeMode" -> appViewModel.toggleThemeMode()
             "nextAccent" -> appViewModel.cycleAccent()
             "fontScaleUp", "fontScaleDown", "fontScaleReset" -> {
@@ -1142,10 +1257,39 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
             // same channel the workbench's manual refresh uses, no new bus.
             "refreshActivity" -> appViewModel.refreshActivityAll()
             "ballSettings" -> {
-                // 批v160: a cross-jump like the others — Back returns to the tab
-                // the ball was floating over (the FLOATING_BALL leaf still opens).
-                jumpToTab(HomeTab.SETTINGS)
+                // 批v160: a cross-jump like the others. R11 #3: record NO return
+                // tab and clear any stale one — the FLOATING_BALL leaf opening on
+                // top must get the FIRST Back (its own handler closes it); a
+                // recorded return made the shell-level BackHandler (registered
+                // after the NavHost, so it wins) intercept Back #1 and yank the
+                // user back to the origin tab with the leaf still open. Back now
+                // closes the leaf, then pops to wherever the stack came from.
+                freeTab(HomeTab.SETTINGS)
                 FloatingBallSettingsBus.open()
+            }
+            // 批v171: cycle the session row's swipe binding without a settings trip —
+            // walks SessionSwipeAction.RING (none → board → … → delete → none) one
+            // step per fire, then reads back the persisted name for the toast.
+            "cycleSwipeLeft", "cycleSwipeRight" -> {
+                val left = id == "cycleSwipeLeft"
+                val ring = SessionSwipeAction.RING
+                val current = if (left) {
+                    appViewModel.settings.value.sessionSwipeLeftAction
+                } else {
+                    appViewModel.settings.value.sessionSwipeRightAction
+                }
+                val next = ring[(ring.indexOf(current).coerceAtLeast(0) + 1) % ring.size]
+                val labelRes = swipeActionLabelRes(next) ?: R.string.swipe_action_none
+                if (left) appViewModel.setSessionSwipeLeftAction(next)
+                else appViewModel.setSessionSwipeRightAction(next)
+                android.widget.Toast.makeText(
+                    ballContext,
+                    ballContext.getString(
+                        if (left) R.string.ball_swipe_left_toast else R.string.ball_swipe_right_toast,
+                        ballContext.getString(labelRes),
+                    ),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -1367,131 +1511,168 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 },
             ) {
             composable(ROUTE_CHATS) {
-                CompositionLocalProvider(LocalBarsVisible provides barsVisible) {
-                    SessionListScreen(
+                InterfaceFontScale(sessionFontScale) {
+                    CompositionLocalProvider(LocalBarsVisible provides barsVisible) {
+                        SessionListScreen(
+                            servers = servers,
+                            selectedId = selectedProfile?.id,
+                            onManageServers = { nav.navigate(ROUTE_SERVERS) },
+                            // 批v153（UX 审查）：会话页自带的搜索入口，不再绕工作台。
+                            onOpenSearch = { pushSurface(ROUTE_SEARCH) },
+                            onOpenConversation = { id -> openConversationAndMark(selectedProfile?.id, id) },
+                            onNewTask = openNewTask,
+                            onHandoff = { folderId, ref -> nav.navigate(handoffRoute(folderId, ref)) },
+                            // Aggregate rows carry their owning device — same single-flight
+                            // dance as the Activity aggregate (review #14). Exit is scoped
+                            // to THIS tab (chatsAll + filter) so the Activity tab's own
+                            // All mode survives, mirroring the Activity path (R1-6).
+                            onOpenAggregateRow = { serverId, conversationId ->
+                                // v134: selection only — the aggregate mode survives so Back
+                                // returns to the 全部 surface (see openAggregateRow).
+                                openAggregateRow(serverId, conversationId)
+                            },
+                            onHandoffAggregate = { serverId, folderId, ref ->
+                                // v134: selection only, exactly like a row tap — the
+                                // composer is pushed over the tab, so Back must land
+                                // back on the 全部 surface the user came from.
+                                handoffTo(serverId) { nav.navigate(handoffRoute(folderId, ref)) }
+                            },
+                            // 批v160: push the real destination — Back returns to this tab
+                            // (was: bus + Settings tab jump, which stranded the user there).
+                            onManageProjects = { nav.navigate(ROUTE_SESSION_PROJECTS) },
+                            swipeLeft = if (appSettings.sessionSwipeEnabled) SessionSwipeAction.from(appSettings.sessionSwipeLeftAction) else null,
+                            swipeRight = if (appSettings.sessionSwipeEnabled) SessionSwipeAction.from(appSettings.sessionSwipeRightAction) else null,
+                        )
+                    }
+                }
+            }
+            composable(ROUTE_FOLDERS) {
+                DevicesOverviewNav(nav)
+            }
+            // 批v180-B: the opt-in tab hosts the SAME devices overview as the
+            // ROUTE_FOLDERS push — one screen, two entry points.
+            composable(HomeTab.DEVICES.route) {
+                DevicesOverviewNav(nav)
+            }
+            composable(HomeTab.ACTIVITY.route) {
+                InterfaceFontScale(sessionFontScale) {
+                    ActivityScreen(
                         servers = servers,
-                        selectedId = selectedProfile?.id,
-                        onManageServers = { nav.navigate(ROUTE_SERVERS) },
-                        // 批v153（UX 审查）：会话页自带的搜索入口，不再绕工作台。
-                        onOpenSearch = { pushSurface(ROUTE_SEARCH) },
-                        onOpenConversation = { id -> openConversationAndMark(selectedProfile?.id, id) },
-                        onNewTask = openNewTask,
-                        onHandoff = { folderId, ref -> nav.navigate(handoffRoute(folderId, ref)) },
-                        // Aggregate rows carry their owning device — same single-flight
-                        // dance as the Activity aggregate (review #14). Exit is scoped
-                        // to THIS tab (chatsAll + filter) so the Activity tab's own
-                        // All mode survives, mirroring the Activity path (R1-6).
-                        onOpenAggregateRow = { serverId, conversationId ->
+                        allMode = activityAll,
+                        onRefreshAll = appViewModel::refreshActivityAll,
+                        // In aggregate mode a row tap focuses that device: leave "All",
+                        // wait for the selection to land, then push the conversation
+                        // (session detail reads selectedProfile exactly once on entry).
+                        onOpenRow = { serverId, conversationId ->
                             // v134: selection only — the aggregate mode survives so Back
                             // returns to the 全部 surface (see openAggregateRow).
                             openAggregateRow(serverId, conversationId)
                         },
-                        onHandoffAggregate = { serverId, folderId, ref ->
-                            // v134: selection only, exactly like a row tap — the
-                            // composer is pushed over the tab, so Back must land
-                            // back on the 全部 surface the user came from.
-                            handoffTo(serverId) { nav.navigate(handoffRoute(folderId, ref)) }
+                        onManageServers = { nav.navigate(ROUTE_SERVERS) },
+                        // Long-press handoff on an aggregate row must land on the OWNING
+                        // device first (folderId is server-local), same dance as onOpenRow.
+                        onHandoff = { serverId, folderId, ref ->
+                            // v134: selection only — keep the aggregate mode so Back from
+                            // the composer returns to the 全部 surface. Already on the
+                            // owning device in single mode, so no selection dance needed.
+                            if (activityAll) handoffTo(serverId) { nav.navigate(handoffRoute(folderId, ref)) }
+                            else nav.navigate(handoffRoute(folderId, ref))
                         },
-                        // 批v160: push the real destination — Back returns to this tab
-                        // (was: bus + Settings tab jump, which stranded the user there).
+                        onOpenConversation = { id -> openConversationAndMark(selectedProfile?.id, id) },
+                        // 批v160: push, not the Settings tab jump — Back returns to the
+                        // activity tab (从哪里跳转过去的，还跳转回哪里).
                         onManageProjects = { nav.navigate(ROUTE_SESSION_PROJECTS) },
+                        // 批v150 工作台接线（批v152：会话已回到五栏；批v160：直达改
+                        // jumpToTab，Back 回工作台；任务板段位直达用一次性请求）。
+                        // 批v153（UX 审查）：快捷行会话卡与底栏重复，换成「创建任务」
+                        // 直达球的快速任务 sheet。
+                        quickCards = appSettings.workbenchQuickCards,
+                        onQuickAction = { id ->
+                            // 终审: sheet-opening cards close the other sheets
+                            // first, same discipline as onBallAction (unreachable
+                            // today behind the scrim — defense in depth).
+                            closeQuickSheets()
+                            when (id) {
+                                "quickTask" -> showQuickTask = true
+                                "folders" -> pushSurface(ROUTE_FOLDERS)
+                                "search" -> pushSurface(ROUTE_SEARCH)
+                                "newSession" -> openNewTask()
+                                "quickSave" -> showQuickSave = true
+                            }
+                        },
+                        // 批v160: workbench quick entries are cross-jumps — Back returns
+                        // to the workbench tab (jumpToTab).
+                        onOpenAllChats = { jumpToTab(HomeTab.CHATS) },
+                        onOpenTasks = { segment ->
+                            appViewModel.requestTaskSegment(segment)
+                            jumpToTab(HomeTab.TASKS)
+                            // 批v152 审查修正: the stat cards count the workbench's
+                            // scope (single device unless the Activity tab is in 全部).
+                            // enterTab defaults the board to 全部, which would show a
+                            // DIFFERENT, larger set than the number just tapped —
+                            // mirror the workbench scope instead.
+                            if (servers.size >= 2 && !activityAll) appViewModel.setTasksAll(false)
+                        },
+                        // 批v160 W7: 「等待你确认」行直达会话——先切到持有设备（与
+                        // 聚合行同款 single-flight 舞步），落地后打开并清未读。
+                        onOpenInteraction = { row ->
+                            handoffTo(row.serverId) { openConversationAndMark(row.serverId, row.conversationId) }
+                        },
+                        // 批v163（舰队 M2，Q3）：自动化失败行 → 任务板自动化段（one-shot
+                        // request，与任务段位直达同款纪律）。
+                        onOpenAutomations = {
+                            appViewModel.requestAutomationTab()
+                            jumpToTab(HomeTab.TASKS)
+                            // M6 审查（与 M3 审查 H1 同款）：the automation pane reads
+                            // the task board's scope flow (tasksAll) while the failure
+                            // row counts the workbench's (activityAll) — mirror both
+                            // directions unconditionally or the landing pane can show
+                            // a different device set than the row just tapped.
+                            if (servers.size >= 2) appViewModel.setTasksAll(activityAll)
+                        },
+                        // 批v163（舰队 M3）：今日用量卡 → 设置页用量 leaf（一次性总线）。
+                        onOpenUsage = {
+                            app.codeg.android.feature.usage.UsageOpenBus.request()
+                            // R11 #3: same leaf-Back rule as ballSettings — the usage
+                            // leaf gets Back #1 (closes it), no recorded return to
+                            // let the shell handler steal it.
+                            freeTab(HomeTab.SETTINGS)
+                            // M3 审查 H1: the usage page reads the task board's scope
+                            // flow (tasksAll) while this card counts the workbench's
+                            // (activityAll) — mirror the tapped scope or the landing
+                            // page can show a different device set than the number
+                            // just tapped. SETTINGS has no enterTab default to lean
+                            // on, so mirror both directions unconditionally.
+                            if (servers.size >= 2) appViewModel.setTasksAll(activityAll)
+                        },
+                        swipeLeft = if (appSettings.sessionSwipeEnabled) SessionSwipeAction.from(appSettings.sessionSwipeLeftAction) else null,
+                        swipeRight = if (appSettings.sessionSwipeEnabled) SessionSwipeAction.from(appSettings.sessionSwipeRightAction) else null,
                     )
                 }
             }
-            composable(ROUTE_FOLDERS) {
-                ProjectListScreen(onOpenFolder = { id -> nav.navigate("project/$id") })
-            }
-            composable(HomeTab.ACTIVITY.route) {
-                ActivityScreen(
-                    servers = servers,
-                    allMode = activityAll,
-                    onRefreshAll = appViewModel::refreshActivityAll,
-                    // In aggregate mode a row tap focuses that device: leave "All",
-                    // wait for the selection to land, then push the conversation
-                    // (session detail reads selectedProfile exactly once on entry).
-                    onOpenRow = { serverId, conversationId ->
-                        // v134: selection only — the aggregate mode survives so Back
-                        // returns to the 全部 surface (see openAggregateRow).
-                        openAggregateRow(serverId, conversationId)
-                    },
-                    onManageServers = { nav.navigate(ROUTE_SERVERS) },
-                    // Long-press handoff on an aggregate row must land on the OWNING
-                    // device first (folderId is server-local), same dance as onOpenRow.
-                    onHandoff = { serverId, folderId, ref ->
-                        // v134: selection only — keep the aggregate mode so Back from
-                        // the composer returns to the 全部 surface. Already on the
-                        // owning device in single mode, so no selection dance needed.
-                        if (activityAll) handoffTo(serverId) { nav.navigate(handoffRoute(folderId, ref)) }
-                        else nav.navigate(handoffRoute(folderId, ref))
-                    },
-                    onOpenConversation = { id -> openConversationAndMark(selectedProfile?.id, id) },
-                    // 批v160: push, not the Settings tab jump — Back returns to the
-                    // activity tab (从哪里跳转过去的，还跳转回哪里).
-                    onManageProjects = { nav.navigate(ROUTE_SESSION_PROJECTS) },
-                    // 批v150 工作台接线（批v152：会话已回到五栏；批v160：直达改
-                    // jumpToTab，Back 回工作台；任务板段位直达用一次性请求）。
-                    // 批v153（UX 审查）：快捷行会话卡与底栏重复，换成「创建任务」
-                    // 直达球的快速任务 sheet。
-                    onQuickTask = { showQuickTask = true },
-                    // 批v160: workbench quick entries are cross-jumps — Back returns
-                    // to the workbench tab (jumpToTab).
-                    onOpenAllChats = { jumpToTab(HomeTab.CHATS) },
-                    onOpenFolders = { pushSurface(ROUTE_FOLDERS) },
-                    onOpenSearch = { pushSurface(ROUTE_SEARCH) },
-                    onOpenNewSession = openNewTask,
-                    onOpenTasks = { segment ->
-                        appViewModel.requestTaskSegment(segment)
-                        jumpToTab(HomeTab.TASKS)
-                        // 批v152 审查修正: the stat cards count the workbench's
-                        // scope (single device unless the Activity tab is in 全部).
-                        // enterTab defaults the board to 全部, which would show a
-                        // DIFFERENT, larger set than the number just tapped —
-                        // mirror the workbench scope instead.
-                        if (servers.size >= 2 && !activityAll) appViewModel.setTasksAll(false)
-                    },
-                    // 批v160 W7: 「等待你确认」行直达会话——先切到持有设备（与
-                    // 聚合行同款 single-flight 舞步），落地后打开并清未读。
-                    onOpenInteraction = { row ->
-                        handoffTo(row.serverId) { openConversationAndMark(row.serverId, row.conversationId) }
-                    },
-                    // 批v163（舰队 M2，Q3）：自动化失败行 → 任务板自动化段（one-shot
-                    // request，与任务段位直达同款纪律）。
-                    onOpenAutomations = {
-                        appViewModel.requestAutomationTab()
-                        jumpToTab(HomeTab.TASKS)
-                        // M6 审查（与 M3 审查 H1 同款）：the automation pane reads
-                        // the task board's scope flow (tasksAll) while the failure
-                        // row counts the workbench's (activityAll) — mirror both
-                        // directions unconditionally or the landing pane can show
-                        // a different device set than the row just tapped.
-                        if (servers.size >= 2) appViewModel.setTasksAll(activityAll)
-                    },
-                    // 批v163（舰队 M3）：今日用量卡 → 设置页用量 leaf（一次性总线）。
-                    onOpenUsage = {
-                        app.codeg.android.feature.usage.UsageOpenBus.request()
-                        jumpToTab(HomeTab.SETTINGS)
-                        // M3 审查 H1: the usage page reads the task board's scope
-                        // flow (tasksAll) while this card counts the workbench's
-                        // (activityAll) — mirror the tapped scope or the landing
-                        // page can show a different device set than the number
-                        // just tapped. SETTINGS has no enterTab default to lean
-                        // on, so mirror both directions unconditionally.
-                        if (servers.size >= 2) appViewModel.setTasksAll(activityAll)
-                    },
-                )
-            }
             composable(ROUTE_SEARCH) {
-                // 批v151: All mode fans out across the aggregate scope; row opens ride
-                // the owning-device handoff dance (same single-flight as the Activity
-                // aggregate) so Back returns to the 全部 surface. Single-mode rows keep
-                // the plain selected-device open.
-                SearchScreen(
-                    allMode = searchAll,
-                    onOpenConversation = { id -> openConversationAndMark(selectedProfile?.id, id) },
-                    onOpenAggregateRow = { serverId, conversationId ->
-                        openAggregateRow(serverId, conversationId)
-                    },
-                )
+                InterfaceFontScale(sessionFontScale) {
+                    // 批v151: All mode fans out across the aggregate scope; row opens ride
+                    // the owning-device handoff dance (same single-flight as the Activity
+                    // aggregate) so Back returns to the 全部 surface. Single-mode rows keep
+                    // the plain selected-device open.
+                    SearchScreen(
+                        allMode = searchAll,
+                        onOpenConversation = { id -> openConversationAndMark(selectedProfile?.id, id) },
+                        onOpenAggregateRow = { serverId, conversationId ->
+                            openAggregateRow(serverId, conversationId)
+                        },
+                        // 批v174 P3: 「添加到会话」 rides the owning-device single-flight
+                        // dance (same as the Chats aggregate), 管理 routes to the real
+                        // projects destination (v160: push, Back returns here).
+                        onHandoff = { serverId, folderId, ref ->
+                            handoffTo(serverId) { nav.navigate(handoffRoute(folderId, ref)) }
+                        },
+                        onManageProjects = { nav.navigate(ROUTE_SESSION_PROJECTS) },
+                        swipeLeft = if (appSettings.sessionSwipeEnabled) SessionSwipeAction.from(appSettings.sessionSwipeLeftAction) else null,
+                        swipeRight = if (appSettings.sessionSwipeEnabled) SessionSwipeAction.from(appSettings.sessionSwipeRightAction) else null,
+                    )
+                }
             }
             composable(HomeTab.SETTINGS.route) {
                 SettingsScreen()
@@ -1501,25 +1682,29 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
             // same ViewModels (per-destination owners replace the Activity entry) —
             // capability unchanged.
             composable(HomeTab.INBOX.route) {
-                InboxScreen(
-                    onOpenSession = { serverId, conversationId ->
-                        // Same dance as 批v149 wired on the old host: the detail reads
-                        // selectedProfile exactly once on entry, so the owning-device
-                        // selection lands before the push (Back returns to the inbox).
-                        handoffTo(serverId) { openConversationAndMark(serverId, conversationId) }
-                    },
-                    // 批v153（UX 审查）：任务模式派发回执直达任务板。批v160: cross-jump.
-                    onOpenTasks = { jumpToTab(HomeTab.TASKS) },
-                )
+                InterfaceFontScale(inboxFontScale) {
+                    InboxScreen(
+                        onOpenSession = { serverId, conversationId ->
+                            // Same dance as 批v149 wired on the old host: the detail reads
+                            // selectedProfile exactly once on entry, so the owning-device
+                            // selection lands before the push (Back returns to the inbox).
+                            handoffTo(serverId) { openConversationAndMark(serverId, conversationId) }
+                        },
+                        // 批v153（UX 审查）：任务模式派发回执直达任务板。批v160: cross-jump.
+                        onOpenTasks = { jumpToTab(HomeTab.TASKS) },
+                    )
+                }
             }
             composable(HomeTab.TASKS.route) {
-                TaskHubScreen(
-                    // 批v155: 查看会话 — same owning-device handoff dance as the
-                    // inbox tab (the session screen reads selectedProfile once).
-                    onOpenSession = { serverId, conversationId ->
-                        handoffTo(serverId) { openConversationAndMark(serverId, conversationId) }
-                    },
-                )
+                InterfaceFontScale(taskhubFontScale) {
+                    TaskHubScreen(
+                        // 批v155: 查看会话 — same owning-device handoff dance as the
+                        // inbox tab (the session screen reads selectedProfile once).
+                        onOpenSession = { serverId, conversationId ->
+                            handoffTo(serverId) { openConversationAndMark(serverId, conversationId) }
+                        },
+                    )
+                }
             }
 
             composable(
@@ -1536,13 +1721,16 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                     },
                 ),
             ) {
-                SessionDetailScreen(
-                    onBack = { nav.popBackStack() },
-                    onOpenSession = { folderId -> nav.navigate("$ROUTE_NEW_TASK?folderId=$folderId") },
-                    onOpenFolder = { folderId -> nav.navigate("project/$folderId") },
-                    onOpenManageProjects = { nav.navigate(ROUTE_FOLDERS) },
-                    servers = servers,
-                )
+                InterfaceFontScale(sessionFontScale) {
+                    SessionDetailScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenSession = { folderId -> nav.navigate("$ROUTE_NEW_TASK?folderId=$folderId") },
+                        onOpenFolder = { folderId -> nav.navigate("project/$folderId") },
+                        onOpenManageProjects = { nav.navigate(ROUTE_FOLDERS) },
+                        onManageServers = { nav.navigate(ROUTE_SERVERS) },
+                        servers = servers,
+                    )
+                }
             }
             composable(
                 route = "$ROUTE_NEW_TASK?folderId={folderId}",
@@ -1553,13 +1741,16 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                     },
                 ),
             ) {
-                SessionDetailScreen(
-                    onBack = { nav.popBackStack() },
-                    onOpenSession = { folderId -> nav.navigate("$ROUTE_NEW_TASK?folderId=$folderId") },
-                    onOpenFolder = { folderId -> nav.navigate("project/$folderId") },
-                    onOpenManageProjects = { nav.navigate(ROUTE_FOLDERS) },
-                    servers = servers,
-                )
+                InterfaceFontScale(sessionFontScale) {
+                    SessionDetailScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenSession = { folderId -> nav.navigate("$ROUTE_NEW_TASK?folderId=$folderId") },
+                        onOpenFolder = { folderId -> nav.navigate("project/$folderId") },
+                        onOpenManageProjects = { nav.navigate(ROUTE_FOLDERS) },
+                        onManageServers = { nav.navigate(ROUTE_SERVERS) },
+                        servers = servers,
+                    )
+                }
             }
             composable(
                 route = "$ROUTE_NEW_TASK?folderId={folderId}&handoff={handoff}",
@@ -1575,25 +1766,57 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                     },
                 ),
             ) { entry ->
-                // The handoff entry sits directly above the list, so Back lands there
-                // naturally; its arguments also survive process death and re-seed the
-                // composer (draft is remembered-empty then, seed re-applies). No stack
-                // surgery needed.
-                SessionDetailScreen(
+                InterfaceFontScale(sessionFontScale) {
+                    // The handoff entry sits directly above the list, so Back lands there
+                    // naturally; its arguments also survive process death and re-seed the
+                    // composer (draft is remembered-empty then, seed re-applies). No stack
+                    // surgery needed.
+                    SessionDetailScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenSession = { folderId -> nav.navigate("$ROUTE_NEW_TASK?folderId=$folderId") },
+                        onOpenFolder = { folderId -> nav.navigate("project/$folderId") },
+                        onOpenManageProjects = { nav.navigate(ROUTE_FOLDERS) },
+                        onManageServers = { nav.navigate(ROUTE_SERVERS) },
+                        servers = servers,
+                        seedText = entry.arguments?.getString("handoff"),
+                    )
+                }
+            }
+
+            // 批v176: folderId = -1 + path → ephemeral browse of an arbitrary
+            // absolute path (jump menu / cross-device), serverId pins the device
+            // (page-local; the global selection is untouched). Plain "project/{id}"
+            // navigations keep their exact old behavior — query params default null.
+            composable(
+                route = "project/{folderId}?path={path}&serverId={serverId}",
+                arguments = listOf(
+                    navArgument("folderId") { type = NavType.IntType },
+                    navArgument("path") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                    navArgument("serverId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                ),
+            ) {
+                ProjectDetailScreen(
                     onBack = { nav.popBackStack() },
-                    onOpenSession = { folderId -> nav.navigate("$ROUTE_NEW_TASK?folderId=$folderId") },
-                    onOpenFolder = { folderId -> nav.navigate("project/$folderId") },
-                    onOpenManageProjects = { nav.navigate(ROUTE_FOLDERS) },
-                    servers = servers,
-                    seedText = entry.arguments?.getString("handoff"),
+                    onJump = { folderId, path, serverId ->
+                        val params = mutableListOf<String>()
+                        path?.let { params.add("path=${android.net.Uri.encode(it)}") }
+                        serverId?.let { params.add("serverId=${android.net.Uri.encode(it)}") }
+                        nav.navigate("project/$folderId" + if (params.isEmpty()) "" else "?" + params.joinToString("&"))
+                    },
+                    onManageDirs = { nav.navigate(ROUTE_COMMON_DIRS) },
                 )
             }
 
-            composable(
-                route = "project/{folderId}",
-                arguments = listOf(navArgument("folderId") { type = NavType.IntType }),
-            ) {
-                ProjectDetailScreen(onBack = { nav.popBackStack() })
+            composable(ROUTE_COMMON_DIRS) {
+                CommonDirsRoute(onBack = { nav.popBackStack() })
             }
 
             composable(ROUTE_SERVERS) {
@@ -1609,7 +1832,11 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                     onToggleVisible = appViewModel::setServerVisible,
                     onToggleIncludeInAll = appViewModel::setServerIncludeInAll,
                     onAdd = { nav.navigate(ROUTE_EDITOR) },
-                    onEdit = { id -> nav.navigate("$ROUTE_EDITOR?serverId=$id") },
+                    // R14: server ids from an imported config are arbitrary
+                    // strings at the door — a bare % here crashed navigate()
+                    // (query-param decode) on every edit tap; encode like the
+                    // three sibling call sites already do.
+                    onEdit = { id -> nav.navigate("$ROUTE_EDITOR?serverId=${android.net.Uri.encode(id)}") },
                     onBack = { nav.popBackStack() },
                 )
             }
@@ -1730,6 +1957,13 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         // the same owning-device dance as the inbox's v149 session dispatch.
         // 第1轮审查修正：跳转没走成时（单飞被占 / 迟到回调）回执兜底——
         // "创建了但没下文"至少留下一条全局可见记录。
+        // 批v172 D7: the ball's quick-save sheet — title + body + device + folder
+        // → <标题>.md on the device. The VM here resolves to the activity scope
+        // (InboxScreen's host gets its own back-entry-scoped instance); the
+        // closeQuickSheets() closures keep it exclusive with the other sheets.
+        if (showQuickSave) {
+            QuickSaveSheet(onDismiss = { showQuickSave = false })
+        }
         if (showQuickNewSession) {
             val openToken = remember { quickNewSessionSeq.incrementAndGet() }
             QuickNewSessionSheet(
@@ -1888,11 +2122,13 @@ private fun CodegNavRail(
                     label = { Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     alwaysShowLabel = true,
                     colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
-                        selectedIconColor = colors.accent,
-                        selectedTextColor = colors.accent,
+                        // 批v170 克制化：全局 chrome（底栏/侧栏）选中态去
+                        // accent——浅灰指示胶囊+浅色文字，accent 额度让给屏内 CTA。
+                        selectedIconColor = colors.textPrimary,
+                        selectedTextColor = colors.textPrimary,
                         unselectedIconColor = colors.textTertiary,
                         unselectedTextColor = colors.textTertiary,
-                        indicatorColor = colors.accent.copy(alpha = 0.20f),
+                        indicatorColor = colors.textPrimary.copy(alpha = 0.08f),
                     ),
                 )
             }
@@ -1956,11 +2192,13 @@ private fun CodegBottomBar(
                     label = { Text(stringResource(tab.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     alwaysShowLabel = true,
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = colors.accent,
-                        selectedTextColor = colors.accent,
+                        // 批v170 克制化：全局 chrome（底栏/侧栏）选中态去
+                        // accent——浅灰指示胶囊+浅色文字，accent 额度让给屏内 CTA。
+                        selectedIconColor = colors.textPrimary,
+                        selectedTextColor = colors.textPrimary,
                         unselectedIconColor = colors.textTertiary,
                         unselectedTextColor = colors.textTertiary,
-                        indicatorColor = colors.accent.copy(alpha = 0.20f),
+                        indicatorColor = colors.textPrimary.copy(alpha = 0.08f),
                     ),
                 )
             }

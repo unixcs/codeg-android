@@ -45,6 +45,8 @@ class AppViewModel @Inject constructor(
      *  column reads, so both surfaces share one visibility state. */
     private val aggregateProjectFilterStore: AggregateProjectFilterStore,
     private val ideaStore: IdeaStore,
+    /** 批v200 (R10 #7): device deletion sweeps its drafts (keys are server-prefixed). */
+    private val draftStore: app.codeg.android.core.datastore.DraftStore,
     /** Floating-ball session cycling — the shell dispatches the ball actions here. */
     val focusHub: SessionFocusHub,
     /** 批v160 W7: "agent needs you" watcher — held process-lifetime since the
@@ -158,13 +160,15 @@ class AppViewModel @Inject constructor(
     fun setServerVisible(id: String, visible: Boolean) {
         viewModelScope.launch {
             try {
-                serverRepository.setVisible(id, visible)
-                if (!visible && serverRepository.selectedId.first() == id) {
-                    val fallback = serverRepository.visibleProfiles.first()
-                        .firstOrNull { it.id != id }
-                    // No visible device left: clear selection (select(null)) rather than keep
-                    // pointing the shell at a device no day-to-day surface lists.
-                    serverRepository.select(fallback?.id)
+                if (visible) {
+                    serverRepository.setVisible(id, true)
+                } else {
+                    // 批v200 (R7 🟡): hide + selected-device fallback in ONE edit —
+                    // the two-write version could strand the shell on a hidden
+                    // device if the process died between the writes. No visible
+                    // device left: the store clears the selection, same contract
+                    // as before.
+                    serverRepository.hideAndReselect(id)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -223,6 +227,35 @@ class AppViewModel @Inject constructor(
 
     fun setAccent(accentId: String) = launchPersist {
         appSettingsStore.setAccent(accentId)
+    }
+
+    // 批v171: swipe bindings/switches + classic-look toggle（悬浮球与设置页共用）。
+    fun setSessionSwipeLeftAction(action: String) = launchPersist {
+        appSettingsStore.setSessionSwipeLeftAction(action)
+    }
+
+    fun setSessionSwipeRightAction(action: String) = launchPersist {
+        appSettingsStore.setSessionSwipeRightAction(action)
+    }
+
+    fun setSessionSwipeEnabled(enabled: Boolean) = launchPersist {
+        appSettingsStore.setSessionSwipeEnabled(enabled)
+    }
+
+    fun setInboxSwipeLeftAction(action: String) = launchPersist {
+        appSettingsStore.setInboxSwipeLeftAction(action)
+    }
+
+    fun setInboxSwipeRightAction(action: String) = launchPersist {
+        appSettingsStore.setInboxSwipeRightAction(action)
+    }
+
+    fun setInboxSwipeEnabled(enabled: Boolean) = launchPersist {
+        appSettingsStore.setInboxSwipeEnabled(enabled)
+    }
+
+    fun setClassicLook(enabled: Boolean) = launchPersist {
+        appSettingsStore.setClassicLook(enabled)
     }
 
     /** Step to the next accent in palette order (wraps). */
@@ -392,11 +425,32 @@ class AppViewModel @Inject constructor(
         }
     }
 
-    /** Device removed: its sessions' project memberships die with it. */
+    /** Device removed: its sessions' project memberships die with it. 批v200
+     *  (R10 #7): so do its drafts (possibly un-sent text — never reachable
+     *  again) and read marks; each sweep is best-effort and independent, one
+     *  failing store must not block the others. */
     fun onServerDeleted(serverId: String) {
         viewModelScope.launch {
             try {
                 sessionProjectRepo.removeRefsForServer(serverId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Same v130-class guard
+            }
+        }
+        viewModelScope.launch {
+            try {
+                draftStore.removeForServer(serverId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Same v130-class guard
+            }
+        }
+        viewModelScope.launch {
+            try {
+                appSettingsStore.clearReadMarksForServer(serverId)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {

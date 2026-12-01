@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Folder
@@ -75,6 +75,7 @@ import app.codeg.android.core.designsystem.component.CodegSectionLabel
 import app.codeg.android.core.designsystem.component.FullscreenTextEditorDialog
 import app.codeg.android.core.designsystem.component.DeviceChipRow
 import app.codeg.android.core.designsystem.component.OptionListSheet
+import app.codeg.android.core.designsystem.component.rememberCameraCapture
 import app.codeg.android.core.designsystem.component.PickerField
 import app.codeg.android.core.designsystem.component.PickerOption
 import app.codeg.android.core.designsystem.component.PrimaryButton
@@ -96,6 +97,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -353,6 +355,8 @@ fun DispatchForm(
     val pickDispatchFiles = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> stage(uris, images = false) }
+    // 批v178: the camera pill stages like picked images (same base64 chain).
+    val cameraCapture = rememberCameraCapture { uri -> stage(listOf(uri), images = true) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
@@ -584,7 +588,7 @@ fun DispatchForm(
                     label = stringResource(R.string.dispatch_mode_task),
                     note = stringResource(R.string.dispatch_mode_task_note),
                     selected = !sessionMode,
-                    icon = Icons.Rounded.Assignment,
+                    icon = Icons.AutoMirrored.Rounded.Assignment,
                     onClick = { sessionMode = false },
                     modifier = Modifier.weight(1f),
                 )
@@ -941,9 +945,10 @@ fun DispatchForm(
             onValueChange = { description = it },
             label = stringResource(R.string.inbox_desc_hint),
             minLines = 3,
-            maxLines = 12,
-            // 批v154: long descriptions get the same near-fullscreen editor as the
-            // composer — a 3-line box on a phone hides the tail while typing.
+            // 批v179: no maxLines cap — a capped self-scrolling field inside the
+            // sheet's verticalScroll is the double-scroll that snaps the cursor
+            // back to the top on long text (same root cause as the inbox editor).
+            // Long text keeps the ⤢ fullscreen editor as the escape hatch.
             trailingIcon = {
                 IconButton(onClick = { showDescFullscreen = true }) {
                     Icon(
@@ -994,11 +999,13 @@ fun DispatchForm(
         }
         CodegAttachActions(
             pickImagesLabel = stringResource(R.string.attach_add_image),
+            pickCameraLabel = stringResource(R.string.compose_attach_camera),
             pickFilesLabel = stringResource(R.string.attach_add_file),
             enabled = !stagingAttachments && attachments.size < MAX_DISPATCH_ATTACHMENTS,
             onPickImages = {
                 pickDispatchImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
+            onCamera = cameraCapture,
             onPickFiles = { pickDispatchFiles.launch(arrayOf("*/*")) },
         )
         // R3 P2-1: task mode needs it too — the server's validate_draft rejects
@@ -1293,8 +1300,17 @@ fun DispatchForm(
             confirmButton = {
                 TextButton(onClick = {
                     val date = pickedDate ?: return@TextButton
-                    scheduleMillis = date.atTime(LocalTime.of(state.hour, state.minute))
-                        .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    // R8 🟡2: ofLocal, not atZone — a wall-clock time picked inside
+                    // a DST spring-forward GAP does not exist in the zone; atZone
+                    // shifted it a gap-length early, silently firing at a different
+                    // time than picked. ofLocal resolves the gap with the pre-
+                    // transition offset (wall time honored, earliest valid instant).
+                    // CN has no DST; this only bites users abroad.
+                    scheduleMillis = ZonedDateTime.ofLocal(
+                        date.atTime(LocalTime.of(state.hour, state.minute)),
+                        ZoneId.systemDefault(),
+                        null,
+                    ).toInstant().toEpochMilli()
                     showTimePicker = false
                 }) { Text(stringResource(android.R.string.ok)) }
             },
@@ -1328,13 +1344,15 @@ private fun ModeCard(
     Row(
         modifier
             .clip(shape)
+            // 批v170 克制化 → 批v171 角色化：选中态走 selectedBg/selectedBorder
+            // 四角色（classic 皮肤下=accent 实心，restrained=浅灰低透明）。
             .background(
-                if (selected) colors.accent.copy(alpha = 0.13f) else colors.bg.copy(alpha = 0.42f),
+                if (selected) colors.selectedBg else colors.bg.copy(alpha = 0.42f),
                 shape,
             )
             .border(
-                width = 1.dp,
-                color = if (selected) colors.accent.copy(alpha = 0.55f) else colors.surfaceStroke,
+                width = if (selected) 0.75.dp else 1.dp,
+                color = if (selected) colors.selectedBorder else colors.surfaceStroke,
                 shape = shape,
             )
             // R3-A P2: selectable (not bare clickable) carries the selected state
@@ -1351,7 +1369,7 @@ private fun ModeCard(
         Icon(
             icon,
             contentDescription = null,
-            tint = if (selected) colors.accent else colors.textTertiary,
+            tint = if (selected) colors.selectedText else colors.textTertiary,
             modifier = Modifier.size(20.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1359,15 +1377,15 @@ private fun ModeCard(
                 label,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = if (selected) colors.accent else colors.textPrimary,
+                color = if (selected) colors.selectedText else colors.textPrimary,
             )
-            Text(note, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
+            Text(note, style = MaterialTheme.typography.labelSmall, color = if (selected) colors.selectedSubText else colors.textTertiary)
         }
         if (selected) {
             Icon(
                 Icons.Rounded.CheckCircle,
                 contentDescription = null,
-                tint = colors.accent,
+                tint = colors.selectedText,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -1405,7 +1423,8 @@ private fun DispatchSummaryCard(
             stringResource(R.string.dispatch_summary_title),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
-            color = colors.accent,
+            // 批v170：摘要卡标题降灰（数值行保持等宽在 SummaryRow）。
+            color = colors.textTertiary,
         )
         SummaryRow(stringResource(R.string.dispatch_mode), stringResource(if (sessionMode) R.string.dispatch_mode_session else R.string.dispatch_mode_task))
         SummaryRow(stringResource(R.string.dispatch_device), device?.name)

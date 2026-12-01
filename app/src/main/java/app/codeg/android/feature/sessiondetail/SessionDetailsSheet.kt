@@ -79,7 +79,12 @@ fun SessionDetailsSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AgentAvatar(ui.agent, size = 40.dp)
+                // 批v188 审查P2-1: same default-agent flash as the composer chips — ui.agent
+                // stays on the CLAUDE_CODE fallback until conversationDetail lands, and this
+                // sheet is reachable during that window. No summary ⇒ no avatar yet.
+                if (summary != null) {
+                    AgentAvatar(ui.agent, size = 40.dp)
+                }
                 Text(
                     summary?.trimmedTitle ?: stringResource(R.string.sessionactions_untitled),
                     fontSize = 18.sp,
@@ -99,7 +104,9 @@ fun SessionDetailsSheet(
                     DetailRow(stringResource(R.string.sessionactions_detail_status), statusLabel(summary.status), statusColor(summary.status))
                     ui.folderName?.let { DetailRow(stringResource(R.string.sessionactions_detail_folder), it) }
                     DetailRow(stringResource(R.string.sessionactions_detail_messages), summary.messageCount.toString())
-                    summary.model?.takeIf { it.isNotBlank() }?.let { DetailRow(stringResource(R.string.sessionactions_detail_model), it) }
+                    // 批v189: same plumbing-name compaction as the composer status line —
+                    // summary.model is server-supplied and may be "magpie › group/x".
+                    summary.model?.takeIf { it.isNotBlank() }?.let { DetailRow(stringResource(R.string.sessionactions_detail_model), compactModelName(it)) }
                     summary.gitBranch?.takeIf { it.isNotBlank() }?.let { DetailRow(stringResource(R.string.sessionactions_detail_branch), it) }
                     DetailRow(stringResource(R.string.sessionactions_detail_created), RelativeTime.compact(summary.createdAt))
                     DetailRow(stringResource(R.string.sessionactions_detail_updated), RelativeTime.compact(summary.updatedAt))

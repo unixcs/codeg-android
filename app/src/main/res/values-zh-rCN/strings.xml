@@ -39,15 +39,17 @@
     <string name="tab_activity">动态</string>
     <string name="tab_inbox">收件箱</string>
     <string name="tab_tasks">任务板</string>
-    <string name="workbench_stat_running">运行中</string>
-    <string name="workbench_stat_attention">需要处理</string>
-    <string name="workbench_stat_online">在线设备</string>
+    <string name="workbench_stat_running">运行</string>
+    <string name="workbench_stat_attention">待处理</string>
+    <string name="workbench_stat_online">在线</string>
     <string name="workbench_stat_running_action">查看运行中任务</string>
     <string name="workbench_stat_attention_action">查看需要处理的任务</string>
     <string name="workbench_stat_online_action">管理设备</string>
+    <!-- 批v172 D2：快捷卡独立短标签（悬浮球保留自己的）。 -->
+    <string name="workbench_quick_task">任务</string>
     <string name="workbench_quick_folders">项目</string>
     <string name="workbench_quick_search">搜索</string>
-    <string name="workbench_new_session">新建会话</string>
+    <string name="workbench_new_session">新建</string>
     <string name="workbench_view_all_sessions">查看全部</string>
     <string name="workbench_attention_more">还有 %1$d 项</string>
     <!-- 批v160 W7: 等待你确认节（智能体卡在等确认的会话）。 -->
@@ -77,6 +79,10 @@
     <string name="notify_task_failed">任务失败</string>
     <string name="notify_turn_done">执行完成</string>
     <string name="notify_turn_title">会话已结束</string>
+    <!-- 批v173 C7：自动化运行结算提醒（与任务结果同渠道同开关）。 -->
+    <string name="notify_automation_succeeded">自动化运行成功</string>
+    <string name="notify_automation_failed">自动化运行失败</string>
+    <string name="notify_automation_fallback">自动化 #%1$d</string>
     <string name="notify_device_offline">设备离线</string>
     <string name="notify_channels_hint">提醒声音与样式可在系统设置的应用通知里调整</string>
     <string name="notify_fsi_hint">锁屏悬浮提醒需在系统设置中允许“显示在其他应用上层”</string>
@@ -88,6 +94,23 @@
     <string name="notif_channel_task_results_desc">任务完成或失败的结果通知</string>
     <string name="notif_channel_device_events">设备事件</string>
     <string name="notif_channel_device_events_desc">设备离线的静默记录</string>
+    <string name="settings_notify_task_heads_up">任务完成 · 悬浮提醒</string>
+    <string name="settings_notify_task_heads_up_subtitle">完成通知在屏幕上方弹出横幅，并在锁屏上可读</string>
+    <string name="settings_notify_turn">回合完成提醒</string>
+    <string name="settings_notify_turn_subtitle">会话每跑完一个回合就轻提醒一次（默认开启，嫌吵随时在这里关）</string>
+    <string name="notify_test_foreground_hint">部分系统（MIUI/澎湃OS）不弹前台应用自己发的横幅——验证悬浮效果请先退到桌面或锁屏，再等真实事件或在下拉栏里重发。</string>
+    <string name="notify_channel_guide_title">悬浮横幅还是不弹？点这里直达通知渠道页</string>
+    <string name="notify_channel_guide_subtitle">MIUI/澎湃OS 的悬浮通知是渠道级子开关（应用权限开了≠渠道开了），划掉一次通知还可能被降级——在这里重新打开</string>
+    <string name="notif_channel_task_results_priority">任务结果（悬浮）</string>
+    <string name="notif_channel_task_results_priority_desc">任务完成或失败，以横幅弹出提醒</string>
+    <string name="notify_group_summary_title">任务提醒</string>
+    <string name="notify_group_summary_text">%1$d 条新结果</string>
+    <string name="notify_test_action">发测试通知</string>
+    <string name="notify_test_action_subtitle">立即发一条真实通知，验证悬浮与锁屏效果</string>
+    <string name="notify_test_title">测试通知</string>
+    <string name="notify_test_text">看到这条通知（含横幅与锁屏）说明提醒已生效</string>
+    <string name="notify_system_settings_title">系统通知设置</string>
+    <string name="notify_system_settings_subtitle">各渠道的横幅、锁屏、声音与振动在这里调（MIUI 等系统的锁屏子开关也在这里）</string>
     <string name="workbench_overview_summary">%1$d 运行中 · %2$d 需要处理 · %3$s 在线</string>
     <string name="workbench_overview_collapse">收起总览</string>
     <string name="workbench_overview_expand">展开总览</string>
@@ -97,6 +120,8 @@
     <string name="workbench_attention_collapsed">已收起</string>
     <string name="tab_search">搜索</string>
     <string name="tab_settings">设置</string>
+    <!-- 批v180-B：可选的第六个底栏标签（设备总览）。 -->
+    <string name="tab_devices">设备</string>
 
     <!-- Sessions (Chats) -->
     <string name="session_untitled">未命名会话</string>
@@ -110,6 +135,7 @@
     <string name="queue_insert_now">快速插入</string>
     <string name="queue_edit">撤回编辑</string>
     <string name="queue_delete">删除</string>
+    <string name="queue_insert_agent_unsupported">排队中的 @智能体 消息无法注入运行中的会话，稍后会由队列自动发送</string>
     <string name="queue_insert_unsupported">当前会话不支持中途插入（需 Claude Code，或在 codeg 设置里开启实时反馈）——消息已保留排队。</string>
     <string name="queue_flush_failed">排队消息发送失败，已留在队列。</string>
     <string name="sessions_pinned">已置顶</string>
@@ -142,6 +168,27 @@
     <string name="add_project_empty">还没有项目，在下方创建一个。</string>
     <string name="add_project_new">新建项目</string>
     <string name="add_project_new_hint">新项目名称</string>
+    <string name="add_project_columns_cd">列数（当前 %1$d）</string>
+    <string name="add_project_sort_cd">项目排序</string>
+    <string name="add_project_sort_title">项目排序</string>
+    <string name="add_project_sort_count">会话数最多在前</string>
+    <string name="add_project_sort_manual">默认顺序</string>
+    <string name="add_project_sort_name">按名称</string>
+    <string name="add_project_sort_created">最新创建在前</string>
+    <string name="activity_filter_title">动态筛选</string>
+    <string name="activity_filter_open">打开动态筛选</string>
+    <string name="activity_filter_chip">%1$s ▾</string>
+    <string name="activity_unread_only">只看未读会话</string>
+    <string name="activity_window_hours">最近 %1$d 小时</string>
+    <string name="activity_window_days">最近 %1$d 天</string>
+    <string name="activity_window_all">全部会话</string>
+    <string name="activity_window_all_chip">全部</string>
+    <string name="activity_window_days_chip">%1$d天</string>
+    <string name="activity_window_hours_chip">%1$d小时</string>
+    <string name="session_multi_select">多选…</string>
+    <string name="activity_selected_count">已选 %1$d 条</string>
+    <string name="activity_delete_selected_confirm">将删除所选 %1$d 个会话，且无法撤销。</string>
+    <string name="activity_delete_more">…以及另外 %1$d 个</string>
     <string name="project_filter_title">会话项目</string>
     <string name="project_filter_all">全部会话</string>
     <string name="project_filter_create">创建并筛选</string>
@@ -170,8 +217,21 @@
     <string name="sessions_hidden_empty">此服务器没有隐藏任何分组。</string>
     <string name="sessions_restore">恢复</string>
 
+    <!-- 批v180-A：设备总览页（项目 tab） -->
+    <string name="devices_title">设备与项目</string>
+    <string name="devices_probing">连接中\u2026</string>
+    <string name="devices_offline">离线，点按重试</string>
+    <string name="devices_retry">重试</string>
+    <string name="devices_browse_all">全部文件</string>
+    <string name="devices_chip_columns_toggle">切换单双列</string>
+    <string name="devices_section_collapse">收起设备卡</string>
+    <string name="devices_section_expand">展开设备卡</string>
+    <string name="devices_no_folders">该设备还没有注册的项目</string>
     <!-- Projects / Folders -->
     <string name="projects_add">添加</string>
+    <!-- 批v174 P2：顶栏布局切换（图标指向点击后切换成的形态） -->
+    <string name="projects_columns_list">列表</string>
+    <string name="projects_columns_cards">卡片网格</string>
     <string name="projects_open_folder">打开文件夹</string>
     <string name="projects_open_this_folder">打开此文件夹</string>
     <string name="projects_clone_repo">克隆仓库</string>
@@ -227,6 +287,9 @@
     <!-- Common -->
     <string name="common_retry">重试</string>
     <string name="common_dismiss">关闭</string>
+    <string name="common_load_failed">加载失败</string>
+    <string name="board_ledger_failed">任务板账本写入失败</string>
+    <string name="projects_folder_not_found">找不到项目文件夹</string>
     <string name="common_cancel">取消</string>
     <string name="common_save">保存</string>
     <string name="common_delete">删除</string>
@@ -234,6 +297,24 @@
     <string name="common_remove">移除</string>
     <string name="common_ok">确定</string>
     <string name="common_back">返回</string>
+    <string name="common_more">更多</string>
+    <string name="jump_section_project">项目</string>
+    <string name="jump_section_device_projects">打开项目</string>
+    <string name="jump_section_common">常用目录</string>
+    <string name="jump_root">项目根</string>
+    <string name="jump_browse">浏览…</string>
+    <string name="jump_manage_dirs">管理常用目录</string>
+    <string name="jump_default_home">家目录</string>
+    <string name="settings_leaf_common_dirs">常用目录</string>
+    <string name="common_dirs_pick_device">设备</string>
+    <string name="common_dirs_add">添加常用目录</string>
+    <string name="common_dirs_empty">还没有绑定常用目录</string>
+    <string name="common_dirs_label_title">名称</string>
+    <string name="common_dirs_label_hint">跳转菜单里的显示名</string>
+    <string name="common_dirs_browse_title">选择目录</string>
+    <string name="common_dirs_browse_confirm">就选这里</string>
+    <string name="common_dirs_rename_title">重命名</string>
+    <string name="common_rename">重命名</string>
     <string name="common_loading">加载中…</string>
 
     <!-- ===== Settings · Chat Channels ===== -->
@@ -436,12 +517,17 @@
     <string name="general_live_feedback_subtitle">允许智能体在工作时请求内联反馈。</string>
     <string name="general_ask_questions_title">向用户提问</string>
     <string name="general_ask_questions_subtitle">允许智能体向你提出多选问题。</string>
+    <string name="general_share_assistant_title">分享 AI 回复</string>
+    <string name="general_share_assistant_subtitle">在 AI 回复下方显示分享按钮，把回答全文发到其他应用。</string>
     <string name="general_multi_agent_delegation">多智能体委派</string>
     <string name="general_enable_delegation_title">启用委派</string>
     <string name="general_enable_delegation_subtitle">允许智能体将工作委派给子智能体。</string>
     <string name="general_max_depth_title">最大深度</string>
     <string name="general_max_depth_subtitle">智能体最多可委派的层级深度。</string>
     <string name="general_shell_section">导航</string>
+    <!-- 批v180-B：设备总览底栏标签开关。 -->
+    <string name="general_devices_tab_title">底栏显示「设备」标签页</string>
+    <string name="general_devices_tab_subtitle">把设备总览（每台设备的项目与全部文件）钉进底栏。默认关闭——「文件」入口与悬浮球仍可打开同一页面。</string>
     <string name="general_tab_order_subtitle">点 ▲▼ 调整底部栏顺序；点行名把它设为启动时打开的页。</string>
     <string name="general_tab_visibility_subtitle">取消勾选即可从底部栏隐藏。设置页始终显示。</string>
     <string name="general_tab_visible_subtitle">在底部栏显示</string>
@@ -748,19 +834,43 @@
     <string name="agentopts_folder_readonly">此会话的文件夹已固定</string>
     <string name="agentopts_branch">分支</string>
     <string name="agentopts_select_branch">选择分支</string>
+    <string name="agentopts_search_model">搜索模型…</string>
+    <string name="agentopts_no_matching_model">没有匹配「%1$s」的模型</string>
+    <string name="agentopts_active_model">当前：%1$s</string>
+    <string name="agentopts_more_models_hint">仅显示前 24 组 · 可用搜索查找其余模型。</string>
+    <string name="agentopts_model">模型</string>
 
     <!-- ===== Session Detail · Composer ===== -->
     <string name="compose_insert">插入</string>
     <string name="compose_attach_image">添加图片</string>
+    <string name="compose_attach_camera">拍照</string>
+    <string name="compose_mention_agent">@ 智能体</string>
+    <!-- 批v165 @智能体：提及选择弹层 + 委派开关前置拦截 -->
+    <string name="mention_sheet_title">@ 智能体</string>
+    <string name="mention_sheet_search">搜索智能体…</string>
+    <string name="mention_sheet_empty">该服务器没有已启用的智能体</string>
+    <string name="mention_sheet_no_match">没有匹配「%1$s」的智能体</string>
+    <string name="mention_sheet_failed">智能体列表加载失败</string>
+    <string name="mention_sheet_retry">重试</string>
+    <string name="mention_sheet_unavailable">不可用</string>
+    <string name="mention_gate_title">委派未开启</string>
+    <string name="mention_gate_body">这条消息里有 @ 智能体，但当前服务器的委派功能未开启——@ 链接会以普通文本送达，不会真正派发子任务。开启委派后即可派发，是否开启并发送？</string>
+    <string name="mention_gate_enable">开启并发送</string>
+    <string name="mention_gate_enabling">开启中…</string>
+    <string name="mention_delegation_enable_failed">开启委派失败，请到「设置 → 通用」手动开启。</string>
     <string name="compose_message_placeholder">输入消息</string>
     <string name="compose_stop">停止</string>
     <string name="compose_send">发送</string>
     <string name="compose_expand">展开</string>
     <string name="compose_edit_fullscreen">编辑提示词</string>
+    <!-- 批v172 D1：编辑器 header 的全屏 ⇄ 小窗切换钮。 -->
+    <string name="compose_edit_collapse">收起为小窗</string>
+    <string name="compose_edit_expand">全屏显示</string>
     <string name="compose_ctx_device">设备</string>
     <string name="compose_ctx_project">项目</string>
     <string name="session_device_no_token">尚未配置「%1$s」的 Token——请先到设备管理里补上。</string>
     <string name="session_switch_device">切换设备</string>
+    <string name="session_manage_devices">管理设备…</string>
     <string name="compose_ctx_folder">目录</string>
     <string name="compose_ctx_agent">智能体</string>
     <string name="common_close">关闭</string>
@@ -789,6 +899,7 @@
     <string name="timeline_unsupported_block">不支持的块：%1$s</string>
     <string name="timeline_copied">已复制</string>
     <string name="timeline_copy">复制</string>
+    <string name="timeline_share">分享</string>
     <string name="timeline_scroll_to_question">滚动到问题</string>
     <string name="timeline_question">问题</string>
 
@@ -805,6 +916,7 @@
     <string name="clone_choose_directory">选择目录</string>
     <string name="clone_select_this_folder">选择此文件夹</string>
     <string name="dirbrowser_close">关闭</string>
+    <string name="dirbrowser_path_hint">输入绝对路径直达（如 /mnt/Projects）</string>
     <string name="dirbrowser_home">主目录</string>
     <string name="branch_switch_branch">切换分支</string>
     <string name="branch_new_branch">新建分支</string>
@@ -820,6 +932,42 @@
 
     <!-- ===== Projects · Files / Commits ===== -->
     <string name="files_load_failed">无法列出文件</string>
+        <string name="files_tree_new">新建文件或文件夹</string>
+        <string name="files_tree_change_root">切换根目录…</string>
+        <string name="files_tree_change_root_confirm">从这里浏览</string>
+        <!-- 批v183-C: 文件列表排序 -->
+        <string name="files_sort_name">按名称排序</string>
+        <string name="files_sort_size">按大小排序</string>
+        <!-- 批v194: 时间/类型键 + 倒序开关 -->
+        <string name="files_sort_time">按时间排序</string>
+        <string name="files_sort_type">按类型排序</string>
+        <string name="files_sort_desc">倒序</string>
+        <string name="files_type_dir">文件夹</string>
+        <string name="files_type_file">文件</string>
+        <!-- 批v194 M3: session artifacts card -->
+<string name="session_artifacts_title">本会话产物 %1$d</string>
+<string name="session_artifacts_docs_only">仅文档</string>
+<string name="session_artifacts_expand">展开产物</string>
+<string name="session_artifacts_collapse">收起产物</string>
+<string name="session_artifacts_full_expand">完全展开</string>
+<string name="session_artifacts_restore">恢复默认展开</string>
+<string name="session_artifacts_added">新增</string>
+<string name="session_artifacts_modified">修改</string>
+<string name="session_artifacts_deleted">删除</string>
+<string name="session_artifacts_copy_path">复制路径</string>
+    <string name="session_artifacts_no_docs">本会话没有文档产物</string>
+<string name="attachments_collapse">收起附件</string>
+<string name="attachments_expand">展开附件</string>
+        <string name="files_tree_search">搜索</string>
+        <string name="files_tree_select">多选</string>
+        <string name="files_tree_search_hint">过滤已展开的文件</string>
+        <string name="files_tree_no_results">没有匹配</string>
+        <string name="files_tree_no_results_message">已展开的文件里没有匹配项。</string>
+        <string name="files_tree_select_all">全选</string>
+        <string name="files_tree_selected_count">已选 %1$d 项</string>
+        <string name="files_tree_batch_delete_title">删除 %1$d 项？</string>
+        <string name="files_tree_batch_delete_more">以及另外 %1$d 项</string>
+        <string name="files_tree_batch_delete_result">已删除 %1$d 项，失败 %2$d 项</string>
     <string name="files_error">错误</string>
     <string name="files_empty_folder">空文件夹</string>
     <string name="files_empty_folder_message">此目录为空。</string>
@@ -827,7 +975,6 @@
     <string name="files_empty_file">空文件</string>
     <string name="files_preview_rendered">渲染</string>
     <string name="files_preview_source">源码</string>
-    <string name="files_preview_fullscreen">全屏</string>
     <string name="files_empty_file_message">该文件没有内容。</string>
     <string name="commits_not_a_git_repo">不是 Git 仓库</string>
     <string name="commits_not_a_git_repo_message">该文件夹不是 git 仓库。</string>
@@ -850,6 +997,9 @@
     <string name="code_show_less">收起</string>
     <string name="code_show_more_lines">再显示 %1$d 行</string>
     <string name="code_copy">复制</string>
+    <string name="markdown_table">表格</string>
+    <string name="markdown_table_expand">展开</string>
+    <string name="markdown_table_rotate">旋转</string>
     <string name="code_fullscreen">全屏</string>
     <string name="code_line_count">%1$d 行</string>
 
@@ -1006,6 +1156,8 @@
     <string name="file_attach_reason_too_large">%1$s 超过 20 MB 单文件上限</string>
     <string name="image_attach_done">已添加 %1$d 张图片，跳过 %2$d 张（过大或超限）</string>
     <string name="send_prompt_too_large">图片总体积超过单条消息上限，请先移除部分图片再发送</string>
+    <string name="send_no_client">连接不可用——请重新进入该会话后再试</string>
+    <string name="file_attach_dropped_folder">已移除 %1$d 个暂存附件——它们上传在上一个工作目录，新目录访问不到</string>
     <string name="file_attach_inline">内联内容</string>
     <string name="insert_quick_messages">快捷消息</string>
     <string name="insert_experts">专家</string>
@@ -1068,6 +1220,8 @@
     <string name="files_upload_done">已上传 %1$d 个文件</string>
     <string name="files_action_open">打开</string>
     <string name="files_action_edit">编辑</string>
+    <string name="files_action_copy">复制文件内容</string>
+    <string name="files_action_copied">已复制</string>
     <string name="files_action_download">下载到手机</string>
     <string name="files_action_open_with">用其他应用打开</string>
     <string name="files_action_rename">重命名</string>
@@ -1124,7 +1278,28 @@
     <string name="session_info_action_handoff">复制接手</string>
     <string name="session_info_action_export">导出 JSON</string>
     <string name="session_info_action_reconnect">重新连接</string>
-    <string name="doc_preview_share">分享</string>
+                <string name="doc_preview_outline">大纲</string>
+<string name="doc_preview_share">分享</string>
+    <string name="doc_preview_share_mode_title">分享方式</string>
+    <string name="doc_preview_share_as_text">分享为文本</string>
+    <string name="doc_preview_share_as_file">分享为文件</string>
+    <string name="doc_preview_share_failed">没有可用的分享目标，请重试。</string>
+    <string name="doc_preview_share_text_too_long">文档过长，已自动改为以文件方式分享。</string>
+    <string name="doc_preview_unsupported_title">此格式暂不支持内置预览。</string>
+    <string name="doc_preview_open_with">用其他应用打开</string>
+    <string name="doc_preview_open_failed">打开失败。</string>
+    <string name="doc_preview_pdf_loading">PDF 加载中…</string>
+    <string name="doc_preview_pdf_page_limit">仅预览前 %1$d 页。</string>
+    <string name="doc_preview_pdf_render_failed">此 PDF 无法渲染。</string>
+    <string name="doc_preview_pdf_page_failed">此页无法渲染。</string>
+    <string name="selection_menu_copy">复制</string>
+    <string name="selection_menu_select_all">全选</string>
+    <string name="selection_menu_share_selection">分享所选</string>
+    <string name="selection_menu_share_all">分享全文</string>
+    <string name="picker_device_loading">%1$s · 加载中</string>
+    <string name="picker_device_ok">%1$s · 已更新</string>
+    <string name="picker_device_timeout">%1$s · 超时</string>
+    <string name="picker_device_failed">%1$s · 失败</string>
     <string name="doc_preview_outside_workspace">%1$s 不在本会话的工作目录内。</string>
     <string name="session_info_export_done">已导出：%1$s</string>
     <string name="session_info_export_failed">导出失败：%1$s</string>
@@ -1153,6 +1328,23 @@
     <string name="general_font_section">显示</string>
     <string name="general_font_scale_title">字号</string>
     <string name="general_font_scale_subtitle">在系统字号基础上整体缩放应用内文字</string>
+    <!-- 批v172 D3：会话族/收件箱/任务板独立字号（0 = 跟随全局）。 -->
+    <string name="general_font_session_title">动态会话字号</string>
+    <string name="general_font_inbox_title">收件箱字号</string>
+    <string name="general_font_taskhub_title">任务板字号</string>
+    <string name="general_font_follow_global">跟随全局</string>
+    <!-- 批v172 D5：正文字体 -->
+    <string name="general_font_family_title">正文字体</string>
+    <string name="general_font_family_system">系统默认</string>
+    <string name="general_font_family_wenkai">霞鹜文楷</string>
+    <string name="general_font_family_serif">系统衬线</string>
+    <!-- 批v172 D4：浅色纸面变体 -->
+    <string name="general_surface_title">浅色底色</string>
+    <string name="general_surface_default">默认</string>
+    <string name="general_surface_parchment">羊皮纸</string>
+    <string name="general_surface_sage">豆沙绿</string>
+    <string name="general_surface_gray">纸灰</string>
+    <string name="general_surface_hint">仅浅色模式下生效</string>
     <string name="ball_enable_title">显示悬浮球</string>
     <string name="ball_enable_subtitle">任意界面快速操作；按住球 1 秒拖动可移动位置</string>
     <string name="ball_size_title">球大小</string>
@@ -1186,6 +1378,10 @@
     <string name="ball_action_new_session">新会话</string>
     <string name="ball_action_tab_chats">切到会话</string>
     <string name="ball_action_tab_folders">切到文件夹</string>
+    <!-- 批v180-B：设备总览悬浮球动作。 -->
+    <string name="ball_action_devices_overview">切到设备与项目</string>
+    <string name="ball_action_tasks_overview">打开任务板总览</string>
+    <string name="ball_action_task_automations">打开自动化面板</string>
     <string name="ball_action_tab_activity">切到动态</string>
     <string name="ball_action_tab_search">切到搜索</string>
     <string name="ball_action_tab_settings">切到设置</string>
@@ -1425,6 +1621,8 @@
     <string name="dispatch_pending_note">已提交，等待服务端回执…</string>
     <string name="ball_action_quick_idea">记录想法</string>
     <string name="ball_action_quick_task">快速创建</string>
+    <!-- 批v172 D2：工作台卡短化成「新建」后，悬浮球保留完整文案。 -->
+    <string name="ball_quick_new_session">新建会话</string>
     <string name="ball_action_quick_handoff">会话交接</string>
     <string name="ball_action_quick_search">全局搜索</string>
     <string name="ball_panel_all_actions">全部动作</string>
@@ -1441,6 +1639,30 @@
     <string name="quick_idea_auto_title">想法 %1$s</string>
     <string name="quick_task_title">快速创建</string>
     <string name="quick_new_session_title">新建会话</string>
+    <!-- 批v172 D7: 快速保存（悬浮球/工作台卡/收件箱菜单共用） -->
+    <string name="quick_save_title">快速保存</string>
+    <string name="quick_save_device">设备</string>
+    <string name="quick_save_pick_device">选择设备</string>
+    <string name="quick_save_folder">保存目录</string>
+    <string name="quick_save_folder_root">根目录</string>
+    <string name="quick_save_name">标题</string>
+    <string name="quick_save_name_placeholder">保存为 &lt;标题&gt;.md</string>
+    <string name="quick_save_content">内容</string>
+    <string name="quick_save_save">保存</string>
+    <string name="quick_save_choose_dir">保存到这里</string>
+    <!-- 批v174 N5：Toast 直接给绝对路径（剪贴板里同样是它——粘进对话即可让 agent 读文件） -->
+    <string name="quick_save_saved">已保存到 %1$s，路径已复制</string>
+    <string name="quick_save_no_device">暂无可用设备，请先在设备管理里添加。</string>
+    <string name="quick_save_err_root">无法获取设备的根目录。</string>
+    <!-- 批v174 N4：浏览器选到工作区之外（旧的静默重置根目录） -->
+    <string name="quick_save_err_outside">所选目录在设备工作区之外，请选工作区内的目录。</string>
+    <!-- 批v175 审查：快速保存正文与文件编辑器同规 200 万字符上限 -->
+    <string name="quick_save_err_too_large">正文过长（上限 200 万字符），请拆分成多个文件保存。</string>
+    <string name="quick_save_err_generic">保存失败，内容已保留，可重试。</string>
+    <string name="inbox_menu_save_md">保存为 Markdown</string>
+    <string name="ball_action_quick_save">快速保存（存为 .md）</string>
+    <string name="workbench_quick_save">保存</string>
+    <string name="workbench_card_toggle_hint">显示在工作台快捷行</string>
     <string name="dispatch_summary_title">派发摘要</string>
     <string name="dispatch_button_session">创建会话</string>
     <string name="dispatch_button_task">创建任务</string>
@@ -1455,6 +1677,20 @@
     <string name="option_sheet_search">搜索选项</string>
     <string name="picker_no_options">暂无可选项</string>
     <string name="dispatch_created_title">%1$s已创建</string>
+    <!-- 批v193 一挂一定: 卡面「挂到待办」+ 挂板小面板 + 回执就地定时 -->
+    <string name="inbox_board_insert">挂到待办</string>
+    <string name="inbox_menu_board">挂到任务板…</string>
+    <string name="board_panel_title">挂到任务板</string>
+    <string name="board_panel_target_last">目标：上次 %1$s</string>
+    <string name="board_panel_target_none">还没有可复用的目标</string>
+    <string name="board_panel_target_hint">首次使用请先「换目标」进编辑器选一次设备与项目，之后一键直达。</string>
+    <string name="board_panel_change_target">换目标</string>
+    <string name="board_panel_insert">挂到待办</string>
+    <string name="board_panel_insert_schedule">挂到待办并定时…</string>
+    <string name="inbox_swipe_action_insert_board">挂到任务板</string>
+    <string name="inbox_receipt_schedule">设时间</string>
+    <string name="inbox_receipt_scheduled">已设定时：%1$s</string>
+    <string name="inbox_schedule_chip_23">今晚23:00</string>
     <string name="receipt_open_task_board">去任务板</string>
     <string name="dispatch_created_body">「%2$s」（%1$s）已提交成功，可到任务板或会话里查看实时状态。</string>
 
@@ -1519,7 +1755,7 @@
     <string name="task_new_unknown_title">结果未知</string>
     <string name="task_new_unknown_msg">设备未确认创建结果。请到收件箱「派发记录」确认，勿直接重发。</string>
     <string name="task_edit_title">编辑任务</string>
-    <string name="task_edit_note">保存会整体覆盖设备上的标题与描述；其他设置保持不变。</string>
+    <string name="task_edit_note">保存会整体覆盖设备上的标题与描述；模型与推理强度按所选保存，其余设置保持不变。</string>
     <string name="task_edit_save">保存</string>
     <!-- 批v160 W5: web-parity card/detail (task-card.tsx / task-detail-sheet.tsx) -->
     <string name="task_status_interrupted">已中断</string>
@@ -1554,6 +1790,34 @@
     <string name="general_task_swipe_subtitle">任务板顶部横滑手势的行为：默认在四个任务状态列之间步进，也可切成与动态页相同的设备切换。</string>
     <string name="general_task_swipe_segments">切任务状态</string>
     <string name="general_task_swipe_devices">切换设备</string>
+    <!-- 批v168：会话卡左滑/右滑快捷动作 -->
+    <string name="general_swipe_left_title">左滑动作</string>
+    <string name="general_swipe_right_title">右滑动作</string>
+    <string name="swipe_action_none">无动作</string>
+    <!-- 批v171: 收件箱滑动绑定 + 双总开关、悬浮球循环切绑定、设置 IA 新 leaf、经典外观开关。 -->
+    <string name="inbox_count">%1$d 条想法</string>
+    <string name="ball_action_cycle_swipe_left">循环切会话左滑绑定</string>
+    <string name="ball_action_cycle_swipe_right">循环切会话右滑绑定</string>
+    <string name="ball_swipe_left_toast">会话左滑绑定 → %1$s</string>
+    <string name="ball_swipe_right_toast">会话右滑绑定 → %1$s</string>
+    <string name="settings_leaf_hands">手势与滑动</string>
+    <string name="settings_leaf_notify">通知</string>
+    <string name="settings_leaf_dispatch">任务与派发</string>
+    <string name="hands_gesture_section">横滑手势</string>
+    <string name="swipe_session_section">会话列表滑动</string>
+    <string name="swipe_inbox_section">收件箱滑动</string>
+    <string name="session_swipe_enabled_title">会话左滑右滑</string>
+    <string name="session_swipe_enabled_subtitle">关闭后会话列表不再响应左右滑动手势。</string>
+    <string name="inbox_swipe_enabled_title">收件箱左滑右滑</string>
+    <string name="inbox_swipe_enabled_subtitle">关闭后收件箱卡片不再响应左右滑动手势。</string>
+    <string name="inbox_swipe_left_title">收件箱左滑动作</string>
+    <string name="inbox_swipe_right_title">收件箱右滑动作</string>
+    <string name="inbox_swipe_action_dispatch">派发</string>
+    <string name="inbox_swipe_action_edit">编辑</string>
+    <string name="inbox_swipe_action_copy">复制内容</string>
+    <string name="inbox_swipe_action_append">追加到会话</string>
+    <string name="classic_look_title">经典外观</string>
+    <string name="classic_look_subtitle">选中态改回强调色实心填充（v169 之前的观感）。</string>
     <!-- 批v161：任务板布局 + 各布局列数 -->
     <string name="general_task_layout_title">任务板布局</string>
     <string name="general_task_layout_subtitle">看板与网页端一致；列表一次只排一个状态，更适合长标题。</string>
@@ -1565,7 +1829,17 @@
     <string name="general_task_list_columns_subtitle">单列是经典列表；双列一屏装下更多任务。</string>
     <string name="general_columns_one">单列</string>
     <string name="general_columns_two">双列</string>
+    <string name="general_columns_three">三列</string>
+    <string name="general_columns_auto">自动</string>
+    <!-- 批v196：智能体选项密度。 -->
+    <string name="general_agent_options_model_columns_title">模型排列列数</string>
+    <string name="general_agent_options_model_columns_subtitle">单行更好点按；双列可一屏看到更多模型。</string>
+    <string name="general_agent_options_config_columns_title">模式与强度列数</string>
+    <string name="general_agent_options_config_columns_subtitle">用于 Plan/YOLO、模型强度等智能体选项；自动会按标签长度排列 1–3 列。</string>
     <string name="task_overview_entry">总览</string>
+    <!-- 批v167：看板⇄列表切换按钮——描述动作（要切去的布局） -->
+    <string name="task_layout_to_list_cd">切换到列表视图</string>
+    <string name="task_layout_to_kanban_cd">切换到看板</string>
     <string name="task_overview_title">任务板总览</string>
     <string name="task_overview_hint">四列一屏看全。只读——点卡片看详情。</string>
     <string name="task_more_actions">更多操作</string>
@@ -1661,11 +1935,43 @@
     <string name="usage_refresh">刷新</string>
     <string name="usage_sync_status">已同步会话 %1$d/%2$d</string>
     <string name="usage_truncated">扫描已到行数上限——数字只覆盖最近一段。</string>
+    <string name="usage_stale_note">刷新失败——展示的是上次成功的数据。</string>
+    <string name="usage_trend_a11y">近 %1$d 天 Token 用量趋势，合计 %2$s。</string>
+    <string name="usage_heatmap_a11y">按星期与小时的作息热力图，峰值在 %1$s。</string>
     <string name="usage_top_agents">Agent TopN</string>
     <string name="usage_top_models">模型 TopN</string>
     <string name="usage_top_projects">项目 TopN</string>
     <string name="usage_totals_detail">输入 %1$s · 输出 %2$s · 缓存读 %3$s · %4$d 轮 · %5$d 会话</string>
     <string name="usage_q6_note">网关侧成本口径在 zcode-hub 面板；本页与该面板互补、刻意不对账。</string>
+    <string name="usage_period_month">近 30 天</string>
+    <string name="usage_period_quarter">近 90 天</string>
+    <string name="usage_hero_total">总 TOKEN</string>
+    <string name="usage_cache_hit_label">缓存命中</string>
+    <string name="usage_cache_title">上下文大多不必重发</string>
+    <string name="usage_cache_body">%1$s 的上下文由缓存承担，真正新算的只有 %2$s。</string>
+    <string name="usage_night_owl">%1$d%% 的 Token 烧在天黑之后。</string>
+    <string name="usage_metric_sessions">会话数</string>
+    <string name="usage_metric_sessions_sub">平均每会话 %1$s</string>
+    <string name="usage_metric_turns">对话轮次</string>
+    <string name="usage_metric_turns_sub">平均每会话 %1$s 轮</string>
+    <string name="usage_metric_active_days">活跃天数</string>
+    <string name="usage_metric_streak_sub">最长连续 %1$d 天</string>
+    <string name="usage_metric_duration">生成时长</string>
+    <string name="usage_metric_duration_sub">平均每活跃日 %1$s</string>
+    <string name="usage_trend_title">用量趋势</string>
+    <string name="usage_trend_peak">最高 %1$s</string>
+    <string name="usage_legend_cached">缓存读取</string>
+    <string name="usage_legend_fresh">新算 Token</string>
+    <string name="usage_heatmap_title">你的编码作息</string>
+    <string name="usage_heatmap_peak">峰值 %1$s</string>
+    <string name="usage_heatmap_less">少</string>
+    <string name="usage_heatmap_more">多</string>
+    <string name="usage_breakdown_title">用量分布</string>
+    <string name="usage_breakdown_by_folder">按项目</string>
+    <string name="usage_breakdown_by_agent">按智能体</string>
+    <string name="usage_breakdown_by_model">按模型</string>
+    <string name="usage_breakdown_empty">该维度暂无用量记录。</string>
+    <string name="usage_top_conversations">消耗最高的会话</string>
     <string name="session_import_title">导入历史会话</string>
     <string name="session_import_scanning">正在扫描本机 CLI 会话…</string>
     <string name="session_import_unsupported">该设备的 codeg 版本尚不支持导入——升级后可用。</string>
@@ -1701,6 +2007,6 @@
     <string name="session_import_all_hidden_title">筛选隐藏了全部会话</string>
     <string name="session_import_all_hidden_hint">调整筛选条件，或一键重新显示。</string>
     <string name="session_import_folder_toggle">全选或取消「%1$s」的全部会话</string>
-    <string name="workbench_stat_usage">今日用量</string>
+    <string name="workbench_stat_usage">今日</string>
     <string name="workbench_stat_usage_action">查看用量</string>
 </resources>

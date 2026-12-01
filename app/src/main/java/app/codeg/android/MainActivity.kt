@@ -44,7 +44,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent { CodegApp() }
-        DeepLinkBus.dispatch(intent?.data)
+        // 批v200 (R6 🟠1): dispatch only on a genuinely fresh start. A recreation
+        // (rotation, locale change → LocaleManager recreate()) carries the ORIGINAL
+        // launch intent — re-dispatching it yanked the user out of whatever screen
+        // they were on and back to the deep-linked session. onNewIntent covers
+        // real new links.
+        if (savedInstanceState == null) DeepLinkBus.dispatch(intent?.data)
         maybeRequestNotificationPermission()
     }
 

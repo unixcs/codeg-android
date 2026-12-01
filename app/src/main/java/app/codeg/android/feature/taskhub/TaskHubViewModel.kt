@@ -7,13 +7,17 @@ import androidx.lifecycle.viewModelScope
 import app.codeg.android.CodegApplication
 import app.codeg.android.R
 import app.codeg.android.core.data.AGG_DEVICE_TIMEOUT_MS
+import app.codeg.android.core.data.LIVE_PROBE_TIMEOUT_MS
 import app.codeg.android.core.data.DeviceLoad
 import app.codeg.android.core.data.DeviceLoadStatus
+import app.codeg.android.core.data.GlobalEventWatcher
 import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.data.BoardConversationEntry
+import app.codeg.android.core.data.SEGMENT_ORDER
 import app.codeg.android.core.data.TaskBoardData
 import app.codeg.android.core.data.TaskBoardEntry
 import app.codeg.android.core.data.TaskSegment
+import app.codeg.android.core.data.conversationSegmentOf
 import app.codeg.android.core.data.archiveAllCandidates
 import app.codeg.android.core.data.buildBoard
 import app.codeg.android.core.data.taskSegmentOf
@@ -42,6 +46,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -51,6 +56,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
+import app.codeg.android.di.ApplicationScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -90,6 +96,11 @@ class TaskHubViewModel @Inject constructor(
     /** 批v160 W5: the shell's 「切任务状态」 swipe steps — the screen collects
      *  them to step the kanban's columns (same singleton the shell emits into). */
     val segmentBus: app.codeg.android.core.data.TaskSegmentBus,
+    /** 批v173 C1: process-wide push layer — task://changed ticks the poll. */
+    private val globalEvents: GlobalEventWatcher,
+    /** 批v200 (R12 #6): settings writes must outlive this VM — a viewModelScope
+     *  edit cancelled by leaving the screen mid-write silently reverts the toggle. */
+    @ApplicationScope private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel(),
     app.codeg.android.feature.dispatch.DispatchFormHost {
 
@@ -148,6 +159,19 @@ class TaskHubViewModel @Inject constructor(
         _actedLandedSegment.value = null
     }
 
+    // 批v174 P1: focused board column, hoisted from the screen so a detail-sheet
+    // round trip can no longer reset it. null = never explicitly chosen; the
+    // screen's two auto-writers (pager settle sync + empty-page anchoring) only
+    // fire while null, explicit taps/swipes always win. In-memory on purpose —
+    // cold start falls back to anchoring (拍板 A: 返回不丢，冷启动回默认列).
+    private val _focusIndex = MutableStateFlow<Int?>(null)
+    val focusIndex: StateFlow<Int?> = _focusIndex.asStateFlow()
+
+    /** Explicit column selection (chip tap / swipe step / card-follow / pager settle). */
+    fun setFocusIndex(index: Int) {
+        _focusIndex.value = index.coerceIn(0, SEGMENT_ORDER.lastIndex)
+    }
+
     private val foreground = (appContext as CodegApplication).appForeground
 
     private val _refreshTick = MutableStateFlow(0)
@@ -156,9 +180,36 @@ class TaskHubViewModel @Inject constructor(
      *  combine re-emits on every active/foreground toggle, and without this
      *  each one would redo the tick>0 refetch forever. */
     private var lastSeenTick = -1
+    // 批v165 R5: last-seen markers for the two tick-bump collectors — they must
+    // live OUTSIDE any subscription: drop(1) reset per resubscribe and could
+    // swallow the first real change after a recovery.
+    private var lastProfiles: List<ServerProfile>? = null
+    private var lastTracked: List<app.codeg.android.core.datastore.TrackedConversation>? = null
+    // 批v165 R5: the tick==0 cold-start branch re-ran on EVERY emission while
+    // the tick stayed 0 (no ledger write yet) — each fg flip or scope switch
+    // refetched the whole board in the background, including on the way INTO
+    // background. One fetch per process; board entry still fetches via the
+    // entered edge.
+    private var coldFetchDone = false
     /** Bumped by post(): in-flight loadDetail rounds from before an action must
      * not repopulate the dropped (pre-action) detail afterwards. */
-    private var detailEpoch = 0
+    // R13: per-KEY invalidation epochs. The old single global counter let ANY
+    // task's action shoot down every task's in-flight detail load — an open
+    // sheet's body load was killed by a background startAll sweep touching
+    // other tasks, leaving the sheet blank with no retry row. Only the acted
+    // key bumps now; other keys' loads survive (a pre-action snapshot of task
+    // B is still valid when the action touched task A).
+    private val detailEpochs = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun bumpDetailEpoch(serverId: String, taskId: Int): Int =
+        detailEpochs.merge("$serverId:$taskId", 1, Int::plus) ?: 0
+
+    private fun detailEpochOf(serverId: String, taskId: Int): Int =
+        detailEpochs["$serverId:$taskId"] ?: 0
+
+    /** R13: monotonic sequence for optimistic conversation-status writes
+     *  (rides BoardConversationEntry.optSeq, see setConversationStatus). */
+    private var statusWriteSeq = 0L
     /** Folder lists load once per device (they change rarely); refreshed on
      * pull-to-refresh via [refreshFolders]. */
     private var foldersLoadedFor = setOf<String>()
@@ -284,6 +335,14 @@ class TaskHubViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { pollLoop() }
+        // 批v173 C1: a pushed task://changed makes the NEXT poll round immediate
+        // by ticking the existing arbitration — lastSeenTick dedupes, and a tick
+        // landing while the board is hidden is consumed without a fetch (the
+        // re-entry fetch covers it). The 25s poll stays as the floor.
+        globalEvents.events
+            .filter { it.channel == GlobalEventWatcher.CHANNEL_TASK }
+            .onEach { refresh() }
+            .launchIn(viewModelScope)
         // 批v155: same crash-recovery sweep as every dispatch surface — the board
         // is now one (its 新建任务 form goes through the ledger).
         viewModelScope.launch {
@@ -309,12 +368,15 @@ class TaskHubViewModel @Inject constructor(
         repository.profiles
             .map { list -> list.filter { it.visible && it.includeInAll } }
             .distinctUntilChanged()
-            // drop(1) (批v161.3 R2): the FIRST profiles emission (cold-start
-            // DataStore read) is not a change — pollLoop's tick==0 branch
-            // already fetches once, and the initial bump would double-fetch.
-            // Only a REAL device-set change (add/remove/visibility) may bump.
-            .drop(1)
-            .onEach { _refreshTick.value += 1 }
+            // 批v165 R5: bump on a REAL device-set change versus the last value
+            // this VM saw (the cold-start replay is "no last value" → no bump).
+            // The old drop(1) counted per subscription — a retryWhen
+            // resubscribe reset it and swallowed the first real change that
+            // landed inside a failure window.
+            .onEach { list ->
+                if (lastProfiles != null && list != lastProfiles) _refreshTick.value += 1
+                lastProfiles = list
+            }
             // DataStore failure on the profiles read must not kill the process
             // (bare init coroutine = crash from the Activity tab, v130 class).
             // retryWhen (not .catch) so the collection survives and the next
@@ -337,9 +399,14 @@ class TaskHubViewModel @Inject constructor(
         // DataStore failure must resubscribe — a dead collection here would
         // silence the "just added" bump for the VM's whole life.
         boardTrack.tracked
-            .drop(1)
             .distinctUntilChanged()
-            .onEach { _refreshTick.value += 1 }
+            // 批v165 R5: same last-seen comparison as the profiles collector —
+            // drop(1) reset per resubscribe and could eat the first real
+            // "just added" bump after a recovery.
+            .onEach { list ->
+                if (lastTracked != null && list != lastTracked) _refreshTick.value += 1
+                lastTracked = list
+            }
             .retryWhen { _, attempt ->
                 kotlinx.coroutines.delay(if (attempt < 3) 1_000 else 5_000)
                 true
@@ -363,7 +430,14 @@ class TaskHubViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 _ui.update { it.copy(deviceStates = it.deviceStates.retrying(retryIds)) }
+                val genAtStart = generation
                 fetchDevices(retryIds)
+                // R13: if a poll round bumped the generation while this retry
+                // was in flight, every write above was gen-gated away and the
+                // retried devices sit in LOADING for up to a 25s beat with no
+                // error row. One bounded refill with the fresh generation; the
+                // next poll heals anything that races even this one.
+                if (generation != genAtStart) fetchDevices(retryIds)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -379,6 +453,12 @@ class TaskHubViewModel @Inject constructor(
         // re-entry edge (entered) is only detectable if lastActive remembers
         // the previous state. Declared OUTSIDE the collectLatest lambda.
         var lastActive = false
+        // 批v165 R2 (P1): the scope (device bar) and foreground edges must
+        // trigger an immediate round too — combine re-emits on both, but the
+        // old PollInputs dropped them, so a device switch or app resume waited
+        // out the full 25s beat despite the doc above promising otherwise.
+        var lastScope: Pair<String?, Boolean>? = null
+        var lastFg = false
         viewModelScope.launch {
             // Global device scope feeds the poll: switching the bar re-runs the
             // round immediately (collectLatest cancels any round in flight).
@@ -394,7 +474,16 @@ class TaskHubViewModel @Inject constructor(
                 foreground,
                 repository.selectedId,
                 repository.tasksAll,
-            ) { tick, active, fg, _, _ -> PollInputs(tick, active, fg) }
+            ) { tick, active, fg, selectedId, allMode ->
+                PollInputs(tick, active, fg, selectedId to allMode)
+            }
+                .retryWhen { _, attempt ->
+                        // 批v165 R1 (P0): a DataStore read failure upstream must resubscribe — a
+                        // bare collector dying here is the v130 crash class (process kill from a
+                        // screen entry) AND "deaf for life" if it never re-arms.
+                        kotlinx.coroutines.delay(if (attempt < 3) 1_000 else 5_000)
+                        true
+                }
                 .collectLatest { input ->
                     // Arm the tick even when off the board: a ledger write that
                     // lands while the board is hidden must NOT trigger a full
@@ -403,28 +492,42 @@ class TaskHubViewModel @Inject constructor(
                     val tickNew = input.tick > 0 && input.tick != lastSeenTick
                     if (tickNew) lastSeenTick = input.tick
                     val entered = input.active && !lastActive
+                    val fgEdge = input.fg && !lastFg
+                    val scopeChanged = input.scope != lastScope
                     lastActive = input.active
+                    lastFg = input.fg
+                    lastScope = input.scope
                     when {
-                        // Board shown and app foreground: refresh on the two
+                        // Board shown and app foreground: refresh on the four
                         // edges, then hold the 25s beat (a one-shot
                         // `tick>0 -> return` would kill the loop forever, v139 H1).
                         input.active && input.fg -> {
-                            if (tickNew || entered) fetchAll()
+                            if (tickNew || entered || fgEdge || scopeChanged) fetchAll()
                             while (kotlinx.coroutines.currentCoroutineContext().isActive) {
                                 delay(25_000)
                                 fetchAll()
                             }
                         }
-                        // Cold start (board never opened): one fetch so the
+                        // Cold start (board never opened): ONE fetch so the
                         // first entry has data; later off-board ticks only arm
-                        // lastSeenTick above.
-                        input.tick == 0 -> fetchAll()
+                        // lastSeenTick above (批v165 R5: flag-guarded — tick
+                        // stays 0 until the first ledger write, so every fg/scope
+                        // emission re-entered this branch and refetched).
+                        input.tick == 0 && !coldFetchDone -> {
+                            coldFetchDone = true
+                            fetchAll()
+                        }
                     }
                 }
         }
     }
 
-    private data class PollInputs(val tick: Int, val active: Boolean, val fg: Boolean)
+    private data class PollInputs(
+        val tick: Int,
+        val active: Boolean,
+        val fg: Boolean,
+        val scope: Pair<String?, Boolean>,
+    )
 
     private suspend fun fetchAll() {
         // Top-level guard: this runs from bare init/poll coroutines, and a
@@ -482,8 +585,17 @@ class TaskHubViewModel @Inject constructor(
             )
         }
         loadFolderNames(devices)
-        fetchDevices(ids, devices, gen)
-        fetchTrackedConversations(devices, gen)
+        // 批v165: these two ran SERIALLY — fetchDevices' internal coroutineScope
+        // waits for EVERY device before fetchTrackedConversations even started,
+        // so one slow/timeout device (win, AGG_DEVICE_TIMEOUT_MS = 10s) delayed
+        // the whole conversation slice by its full budget every round. The user
+        // saw this as "added to the board, pulled to refresh, nothing — only
+        // killing the app sometimes showed it". Both fetch paths only touch
+        // disjoint slices of _ui and are gen-guarded, so they race safely.
+        coroutineScope {
+            launch { fetchDevices(ids, devices, gen) }
+            launch { fetchTrackedConversations(devices, gen) }
+        }
         if (gen == generation) _ui.update { it.copy(lastRefreshed = Instant.now(), hasLoaded = true) }
     }
 
@@ -592,9 +704,12 @@ class TaskHubViewModel @Inject constructor(
     }
 
     /**
-     * P1: refresh the board's conversation slice. One folder-scoped list call per
-     * device that actually has tracked members, plus the live-connection table so
-     * a card can tell "running" from "row exists, nothing attached".
+     * P1: refresh the board's conversation slice. One unfiltered list call per
+     * device that actually has tracked members (批v164: no folder filter — the
+     * ledger's folderId is a join-time snapshot and goes stale the moment the
+     * session moves projects; the byId match is the real filter), plus the
+     * live-connection table so a card can tell "running" from "row exists,
+     * nothing attached".
      *
      * Two pruning rules. Device-level (批v161.3 R2): a member whose OWNING
      * device no longer exists is dropped unconditionally — no fetch can ever
@@ -604,7 +719,9 @@ class TaskHubViewModel @Inject constructor(
      * nothing. A member is dropped only after TWO consecutive COMPLETE rounds
      * (no timeout, no error) failed to list it.
      */
-    private val conversationMissRounds = mutableMapOf<String, Int>()
+    // ConcurrentHashMap (批v165 review R2): the parallel fetch round races one
+    // map across per-device coroutines; a plain LinkedHashMap could corrupt.
+    private val conversationMissRounds = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private suspend fun fetchTrackedConversations(devices: List<ServerProfile>, gen: Int) {
         // 批v161.3 R5: a DataStore read failure is NOT "no members" — wiping
@@ -612,7 +729,14 @@ class TaskHubViewModel @Inject constructor(
         // a round. Skip this round untouched; the next one retries.
         val tracked = runCatching { boardTrack.trackedNow() }.getOrNull() ?: return
         if (tracked.isEmpty()) {
-            _ui.update { it.copy(conversations = emptyList()) }
+            // 批v165 R2 (P2): only a genuinely empty ledger wipes the slice,
+            // and only on a current round. A ledger DECODE failure now returns
+            // null (the store distinguishes it from empty) and skips the round
+            // entirely — it used to read as "no members" and blank the board
+            // on every round, permanently.
+            if (gen == generation) {
+                _ui.update { it.copy(conversations = emptyList()) }
+            }
             return
         }
         // 批v161.3 R2: ledger entries for DELETED devices can never be served —
@@ -638,23 +762,56 @@ class TaskHubViewModel @Inject constructor(
             devices.forEach { profile ->
                 val mine = byServer[profile.id] ?: return@forEach
                 launch {
-                    val client = repository.client(profile) ?: return@launch
+                    // 批v165 review R2: this sits OUTSIDE the runCatching below —
+                    // a DataStore/URL failure here would propagate out of the
+                    // coroutineScope and cancel the PARALLEL fetchDevices launch
+                    // mid-round, leaving every device card LOADING until the next
+                    // 25s beat. Degrade to "no slice this round" instead.
+                    val client = runCatching { repository.client(profile) }.getOrNull() ?: return@launch
                     val result = runCatching {
                         withTimeoutOrNull(AGG_DEVICE_TIMEOUT_MS) {
-                            client.listConversations(folderIds = mine.map { it.folderId }.distinct())
+                            // 批v164: fetch WITHOUT the folder filter. The ledger's
+                            // folderId is a snapshot taken when the user joined the
+                            // session — moving the session to another project
+                            // (「添加到项目」) or a summary carrying a stale id left
+                            // the card permanently unfetchable, and the two-miss
+                            // prune then silently deleted the membership (the add
+                            // toast had already said 成功). list_all without
+                            // folderIds returns every live folder's conversations;
+                            // the byId match below is the precise filter.
+                            // includeChildren: a delegation sub-session joined from
+                            // the board was equally invisible (server hides rows
+                            // with parent_id by default) — same silent prune.
+                            client.listConversations(includeChildren = true)
                         } ?: throw java.util.concurrent.TimeoutException("device timeout")
                     }
                     if (gen != generation) return@launch
-                    // 批v161.3 R4: same per-device ceiling as the list call — the
-                    // live probe rode the raw client with no timeout, so one hung
-                    // device held its slice's update (and the round) hostage.
+                    // 批v161.3 R4 + 批v165 R1: the probe has its own 2s ceiling
+                    // (LIVE_PROBE_TIMEOUT_MS, same budget as Activity) — it is a
+                    // nice-to-have signal and must never hold the round hostage
+                    // the way a hung device rode the raw client pre-v161.3.
                     val liveIds = runCatching {
-                        withTimeoutOrNull(AGG_DEVICE_TIMEOUT_MS) { client.liveConversationIds() }
+                        withTimeoutOrNull(LIVE_PROBE_TIMEOUT_MS) { client.liveConversationIds() }
                     }.getOrNull()
                     result.onSuccess { convs ->
+                        // 批v165 R2 (P1): the gen check used to sit BEFORE the
+                        // 2s probe — between it and this write-back a user
+                        // action (移出看板 / 归档 / 改状态) could land and get
+                        // silently rolled back by this stale round (an
+                        // untracked card resurrected for up to a full 25s
+                        // beat). Re-check the generation AND re-read the
+                        // ledger now: only members still tracked, with their
+                        // CURRENT archived flag, may be written back or
+                        // miss-counted. (The residual race window is the
+                        // DataStore read itself — milliseconds, same order as
+                        // fetchDevices' pre-write checks.)
+                        if (gen != generation) return@launch
+                        val freshMine = runCatching { boardTrack.trackedNow() }.getOrNull()
+                            ?.filter { it.serverId == profile.id }
+                            ?: return@launch
                         val byId = convs.associateBy { it.id }
                         val present = mutableSetOf<String>()
-                        val rows = mine.mapNotNull { member ->
+                        val rows = freshMine.mapNotNull { member ->
                             val conversation = byId[member.conversationId] ?: return@mapNotNull null
                             present += member.key
                             BoardConversationEntry(
@@ -664,7 +821,38 @@ class TaskHubViewModel @Inject constructor(
                                 // Probe failed (old server) → fall back to the status
                                 // flag, never to "not running" (which would dim a
                                 // genuinely live session).
-                                live = liveIds?.contains(conversation.id) ?: conversation.status.isLive,
+                                // 批v165: a probe that ANSWERED still has one blind
+                                // spot — pet deliberately hides delegation children
+                                // while they work (pet.rs), so an in_progress
+                                // delegate row it doesn't list is a working
+                                // sub-session, not an idle one. (The column itself
+                                // no longer depends on this flag; the badge does.)
+                                // 批v165 R2 (P1): the probe-failed fallback is
+                                // BOUNDED — the bare status fallback marked every
+                                // never-prompted tracked session RUNNING for the
+                                // whole round, and on the slow devices this batch's
+                                // latency fix targets the probe times out almost
+                                // every round. (R13: the bound is now the row's own
+                                // server-side stamps, not a device-clock age.)
+                                live = when {
+                                    liveIds == null -> conversation.status.isLive && (
+                                        // R13: the old device-clock comparison
+                                        // (updatedAt vs Instant.now()) broke under
+                                        // server clock skew — a fast server made every
+                                        // probe-failed round misreport RUNNING, a slow
+                                        // one hid genuinely live rows. Compare the
+                                        // row's OWN server stamps instead (the same
+                                        // trick conversationSegmentOf uses): any real
+                                        // prompt moves updated_at past created_at on
+                                        // ONE clock; a never-prompted row is born
+                                        // in_progress with equal stamps and stays dim.
+                                        conversation.updatedAt.isAfter(conversation.createdAt) ||
+                                            conversation.kind == "delegate"
+                                        )
+                                    conversation.id in liveIds -> true
+                                    conversation.kind == "delegate" && conversation.status.isLive -> true
+                                    else -> false
+                                },
                                 archived = member.archivedAt != null,
                             )
                         }
@@ -675,7 +863,7 @@ class TaskHubViewModel @Inject constructor(
                             )
                         }
                         val stale = mutableSetOf<String>()
-                        mine.forEach { member ->
+                        freshMine.forEach { member ->
                             if (member.key in present) {
                                 conversationMissRounds.remove(member.key)
                             } else {
@@ -688,7 +876,18 @@ class TaskHubViewModel @Inject constructor(
                                 }
                             }
                         }
-                        if (stale.isNotEmpty()) runCatching { boardTrack.prune(stale) }
+                        if (stale.isNotEmpty()) {
+                            // 批v165 R5: a member re-added between this round's
+                            // ledger read and this prune must not be deleted by
+                            // a stale set computed from the OLD read — re-check
+                            // right before pruning; an unreadable ledger skips.
+                            val still = runCatching { boardTrack.trackedNow() }.getOrNull()
+                            if (still != null) {
+                                val liveKeys = still.map { it.key }.toSet()
+                                val toPrune = stale.filterNot { it in liveKeys }.toSet()
+                                if (toPrune.isNotEmpty()) runCatching { boardTrack.prune(toPrune) }
+                            }
+                        }
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         // Keep the last slice on screen (same rule as tasks).
@@ -713,14 +912,25 @@ class TaskHubViewModel @Inject constructor(
     /** P1: add / remove a conversation from the board (long-press entry points). */
     fun trackConversation(serverId: String, conversationId: Int, folderId: Int) {
         viewModelScope.launch {
-            runCatching { boardTrack.track(serverId, conversationId, folderId) }
+            // 批v165 R5: a corrupt ledger skips the write — surface it instead
+            // of the silent "clicked, nothing happened" the store's own KDoc
+            // warns about.
+            val ok = runCatching { boardTrack.track(serverId, conversationId, folderId) }.getOrDefault(false)
+            if (!ok) {
+                _ui.update { it.copy(actionError = appContext.getString(R.string.board_ledger_failed)) }
+            }
             _refreshTick.value += 1
         }
     }
 
     fun untrackConversation(serverId: String, conversationId: Int) {
         // Drop it locally first: the card must disappear on tap, not on the next
-        // poll (which can be 25s away).
+        // poll (which can be 25s away). Snapshot the row first — if the ledger
+        // write below fails, the row is still tracked and will resurrect on the
+        // next poll anyway; restoring it NOW keeps the tap from reading dead.
+        val removed = _ui.value.conversations.firstOrNull {
+            it.serverId == serverId && it.conversation.id == conversationId
+        }
         _ui.update { state ->
             state.copy(
                 conversations = state.conversations.filterNot {
@@ -733,7 +943,22 @@ class TaskHubViewModel @Inject constructor(
         // missed round instead of two.
         conversationMissRounds.remove("$serverId:$conversationId")
         viewModelScope.launch {
-            runCatching { boardTrack.untrack(serverId, conversationId) }
+            // 批v165 R5: a failed write leaves the row in the ledger — the card
+            // would resurrect on the next poll; say so instead of silence.
+            val ok = runCatching { boardTrack.untrack(serverId, conversationId) }.getOrDefault(false)
+            if (!ok) {
+                _ui.update { state ->
+                    // R13: put the card back unless a poll already resurrected
+                    // it from the still-tracked ledger (no duplicates).
+                    val restored = removed?.takeIf {
+                        state.conversations.none { r -> r.serverId == serverId && r.conversation.id == conversationId }
+                    }
+                    state.copy(
+                        conversations = if (restored != null) state.conversations + restored else state.conversations,
+                        actionError = appContext.getString(R.string.board_ledger_failed),
+                    )
+                }
+            }
         }
     }
 
@@ -744,15 +969,46 @@ class TaskHubViewModel @Inject constructor(
      * a card parked in the wrong column is worse than a failed tap.
      */
     fun setConversationStatus(serverId: String, conversationId: Int, status: ConversationStatus) {
-        val before = _ui.value.conversations
-            .firstOrNull { it.serverId == serverId && it.conversation.id == conversationId }
-            ?.conversation?.status ?: return
-        if (before == status) return
+        val entry = _ui.value.conversations
+            .firstOrNull { it.serverId == serverId && it.conversation.id == conversationId } ?: return
+        val before = entry.conversation.status
+        // 批v165 R5: the column is DERIVED (批v165 M1), so an equal wire status
+        // is not automatically a no-op — a never-prompted row is BORN
+        // in_progress but sits in 待办, and its radio already shows 运行中.
+        // Skip only when the card actually sits in the column the picked
+        // status maps to.
+        if (before == status) {
+            val inTargetColumn = when (status) {
+                ConversationStatus.PENDING_REVIEW ->
+                    conversationSegmentOf(entry) == TaskSegment.ATTENTION
+                ConversationStatus.COMPLETED, ConversationStatus.CANCELLED ->
+                    conversationSegmentOf(entry) == TaskSegment.DONE
+                else -> conversationSegmentOf(entry) == TaskSegment.RUNNING
+            }
+            if (inTargetColumn) return
+        }
+        // R13: mark the optimistic write with a VM-side sequence ON the row
+        // (optSeq) — a poll round that lands during the 30s call rebuilds the
+        // whole slice with optSeq=0, so the failure rollback below only fires
+        // when the row it touches is still OUR write, never on fresh server
+        // data. Timestamps stay server-stamped: conversationSegmentOf compares
+        // updatedAt>createdAt on the SERVER's clock, and a device-stamped
+        // marker would fight that comparison under clock skew.
+        val seq = ++statusWriteSeq
         _ui.update { state ->
             state.copy(
                 conversations = state.conversations.map {
                     if (it.serverId == serverId && it.conversation.id == conversationId) {
-                        it.copy(conversation = it.conversation.copy(status = status))
+                        // Same-value write (never-started → 运行中): the server's
+                        // updated_at bump may short-circuit on an unchanged
+                        // status, so cross the start epsilon locally — the card
+                        // must move on tap, not on the next real prompt.
+                        val conv = if (before == status) {
+                            it.conversation.copy(status = status, updatedAt = Instant.now())
+                        } else {
+                            it.conversation.copy(status = status)
+                        }
+                        it.copy(conversation = conv, optSeq = seq)
                     } else {
                         it
                     }
@@ -770,8 +1026,10 @@ class TaskHubViewModel @Inject constructor(
                 _ui.update { state ->
                     state.copy(
                         conversations = state.conversations.map {
-                            if (it.serverId == serverId && it.conversation.id == conversationId) {
-                                it.copy(conversation = it.conversation.copy(status = before))
+                            if (it.serverId == serverId && it.conversation.id == conversationId &&
+                                it.optSeq == seq
+                            ) {
+                                it.copy(conversation = it.conversation.copy(status = before), optSeq = 0)
                             } else {
                                 it
                             }
@@ -779,11 +1037,18 @@ class TaskHubViewModel @Inject constructor(
                         actionError = (e as? ApiError)?.displayMessage() ?: e.message ?: "操作失败",
                     )
                 }
+                // R13: a failed call used to wait out a full 25s beat before
+                // the next round reconciled the card — resync immediately.
+                _refreshTick.value += 1
             }
             result.onSuccess {
                 repository.notifyConversationsChanged()
-                generation += 1
-                fetchDevices(setOf(serverId))
+                // 批v165 R2 (P2): the generation bump + fetchDevices here ran
+                // outside the busy-slot discipline — it could invalidate a
+                // concurrently landing action refresh (and be invalidated by
+                // the next gen bump in turn). A tick rides the poll loop's
+                // normal full round instead.
+                _refreshTick.value += 1
             }
         }
     }
@@ -848,8 +1113,7 @@ class TaskHubViewModel @Inject constructor(
         taskId: Int,
         block: suspend (CodegClient) -> Unit,
     ): Pair<Boolean, String?> {
-        detailEpoch += 1
-        val epoch = detailEpoch
+        val epoch = bumpDetailEpoch(serverId, taskId)
         var ok = true
         var err: String? = null
         try {
@@ -880,6 +1144,17 @@ class TaskHubViewModel @Inject constructor(
             // one 25s poll cycle — inviting a second click).
             generation += 1
             fetchDevices(setOf(serverId))
+            // R13: the sheet's LaunchedEffect key (serverId, taskId) does NOT
+            // change across an in-sheet action, so the cache eviction above
+            // used to blank its events/files/diff sections with no re-trigger
+            // and no retry row until the sheet was closed and reopened. If the
+            // task still sits on the board after the refresh, refill the cache
+            // so the open sheet keeps its body (archived-away → the sheet
+            // closes and there is nothing to refill). Cost: a previously loaded
+            // diff resets to on-demand — the section re-renders its loader.
+            if (_ui.value.tasks.any { it.serverId == serverId && it.task.id == taskId }) {
+                loadDetail(serverId, taskId)
+            }
             // 批v156: the action moved the task; report where it landed so the
             // screen can follow it (the board stays on the user's segment
             // otherwise — an empty 待办 with the card one tab away). Not found
@@ -1288,7 +1563,18 @@ class TaskHubViewModel @Inject constructor(
     }
 
     override fun setTaskAutoStartDefault(value: Boolean) {
-        viewModelScope.launch { appSettingsStore.setTaskAutoStartDefault(value) }
+        // 批v200 (R12 #6): appScope — the toggle must survive leaving the board.
+        appScope.launch { appSettingsStore.setTaskAutoStartDefault(value) }
+    }
+
+    /**
+     * 批v167: the board layout was settings-page-only until now; stat-card
+     * jumps ("show me this segment's list") and the toolbar's kanban⇄list
+     * toggle both write it from TaskHub through this same persisted setter.
+     */
+    fun setTaskBoardLayout(layout: String) {
+        // 批v200 (R12 #6): appScope — same survive-VM-clear rule.
+        appScope.launch { appSettingsStore.setTaskBoardLayout(layout) }
     }
 
     override suspend fun probeAgentOptions(
@@ -1365,7 +1651,7 @@ class TaskHubViewModel @Inject constructor(
 
     /** Expand a task: events + changed files load once; diff loads on demand. */
     fun loadDetail(serverId: String, taskId: Int, withDiff: Boolean = false) {
-        val epoch = detailEpoch
+        val epoch = detailEpochOf(serverId, taskId)
         viewModelScope.launch {
             try {
                 val client = deviceById(serverId)?.let { repository.client(it) }
@@ -1376,31 +1662,53 @@ class TaskHubViewModel @Inject constructor(
                     return@launch
                 }
                 val existing = _ui.value.details[serverId]?.get(taskId)
-                if (withDiff && existing?.diffLoading != true && existing?.diff == null && existing?.diffError == null) {
+                // 批v167: a diffError no longer blocks a refetch — the section
+                // renders a retry row, and 10s timeouts (below) must be retryable
+                // or "请重试" would be a lie with no button.
+                if (withDiff && existing?.diffLoading != true && existing?.diff == null) {
                     _ui.update { setDiffLoading(it, serverId, taskId, true) }
-                    val diffText = runCatching { client.workTaskDiff(taskId) }
+                    // 批v167: a hung device must fail the section into its retry
+                    // row within ~10s, not ride out the OkHttp 30s read timeout.
+                    val diffText = runCatching {
+                        withTimeoutOrNull(DETAIL_LOAD_TIMEOUT_MS) { client.workTaskDiff(taskId) }
+                            ?: error("Diff 加载超时，请重试")
+                    }
                     // Same guard as the events branch: an action ran while the
                     // diff was in flight and dropped this detail — writing the
                     // stale diff back would resurrect the dropped snapshot.
-                    if (epoch != detailEpoch) return@launch
+                    if (epoch != detailEpochOf(serverId, taskId)) return@launch
                     diffText
                         .onSuccess { text -> _ui.update { setDiff(it, serverId, taskId, text, null) } }
                         .onFailure { e -> _ui.update { setDiff(it, serverId, taskId, null, e.message ?: "Diff 加载失败") } }
                 }
                 if (existing == null || existing.loadError != null) {
-                    val events = runCatching { client.workTaskEvents(taskId) }.getOrNull()
-                    val files = runCatching { client.workTaskChangedFiles(taskId) }.getOrNull()
-                    // A null here means THAT load failed, not "no data" (the
-                    // decoders return emptyList for empty) — cache the failure so
-                    // the card can show it with a retry instead of a blank body.
+                    // 批v167: same ~10s budget as the diff fetch above.
+                    val eventsResult = runCatching {
+                        withTimeoutOrNull(DETAIL_LOAD_TIMEOUT_MS) { client.workTaskEvents(taskId) }
+                            ?: error("事件历史加载超时，请重试")
+                    }
+                    val filesResult = runCatching {
+                        withTimeoutOrNull(DETAIL_LOAD_TIMEOUT_MS) { client.workTaskChangedFiles(taskId) }
+                            ?: error("变更文件加载超时，请重试")
+                    }
+                    // A failure here means THAT load failed, not "no data" (the
+                    // decoders return emptyList for empty) — cache the failure
+                    // (its own message, 批v167: so a timeout doesn't read like a
+                    // generic decode error) so the card can show it with a retry
+                    // instead of a blank body.
                     // An action ran while this round was in flight: the dropped
                     // detail must stay dropped (the next expand refetches) —
                     // repopulating would show a pre-action snapshot forever.
-                    if (epoch != detailEpoch) return@launch
-                    if (events == null || files == null) {
-                        _ui.update { mutateDetail(it, serverId, taskId) { it.copy(loadError = "详情加载失败，请重试") } }
+                    if (epoch != detailEpochOf(serverId, taskId)) return@launch
+                    if (eventsResult.isFailure || filesResult.isFailure) {
+                        val msg = eventsResult.exceptionOrNull()?.message
+                            ?: filesResult.exceptionOrNull()?.message
+                            ?: "详情加载失败，请重试"
+                        _ui.update { mutateDetail(it, serverId, taskId) { it.copy(loadError = msg) } }
                         return@launch
                     }
+                    val events = eventsResult.getOrThrow()
+                    val files = filesResult.getOrThrow()
                     _ui.update { state ->
                         state.copy(
                             details = capDetails(
@@ -1484,6 +1792,13 @@ private inline fun MutableStateFlow<TaskHubViewModel.UiState>.update(transform: 
  *  not the post-action refreshes). Past it the busy slot is force-released and
  *  the wait becomes a visible timeout error instead of a silent global freeze. */
 internal const val ACTION_TIMEOUT_MS = 45_000L
+
+/** 批v167: ceiling for one detail-section fetch (events / changed files / diff).
+ *  A hung device used to stall the section for the full OkHttp 30s read timeout
+ *  before the retry row appeared; now it fails into that row within ~10s —
+ *  deliberately THE SAME budget as [AGG_DEVICE_TIMEOUT_MS] (referenced, so the
+ *  two drift together). */
+internal const val DETAIL_LOAD_TIMEOUT_MS = AGG_DEVICE_TIMEOUT_MS
 
 /** 批v161.3 R4: task keys kept in the board's per-task detail cache (events /
  *  changed files / diff) across ALL devices; the oldest entry is evicted past

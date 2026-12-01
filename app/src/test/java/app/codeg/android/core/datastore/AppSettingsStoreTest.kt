@@ -54,13 +54,16 @@ class AppSettingsStoreTest {
     }
 
     @Test
-    fun `session alert defaults are notify on and keepalive off`() {
+    fun `session alert defaults are notify on and keepalive on`() {
         // 批v160 W8: the "agent needs you" notification ships ON (it is the point
-        // of the batch); the battery-costing foreground service ships OFF —
-        // opting in is the user's call, never a default.
+        // of the batch). 批v176: the keep-alive foreground service also ships ON —
+        // a killed process is blind to every event stream, and notifications are
+        // the feature's whole point (the persistent LOW-priority row can be
+        // dismissed); users who explicitly opt out keep their stored value.
         val s = AppSettings()
         assertTrue(s.notifyInteractiveEnabled)
-        assertFalse(s.keepAliveEnabled)
+        assertTrue(s.keepAliveEnabled)
+        assertTrue(s.notifyTaskHeadsUp)
     }
 
     @Test
@@ -94,6 +97,7 @@ class AppSettingsStoreTest {
         assertEquals(1, keys.count { it == "float_ball_cycle_depth" })
         assertEquals(1, keys.count { it == "notify_interactive_enabled" })
         assertEquals(1, keys.count { it == "notify_task_results" })
+        assertEquals(1, keys.count { it == "notify_task_heads_up" })
         assertEquals(1, keys.count { it == "notify_device_events" })
         assertEquals(1, keys.count { it == "keep_alive_enabled" })
         assertEquals(1, keys.count { it == "task_swipe_mode" })
@@ -105,8 +109,56 @@ class AppSettingsStoreTest {
         assertEquals(1, keys.count { it == "task_board_layout" })
         assertEquals(1, keys.count { it == "task_board_kanban_columns" })
         assertEquals(1, keys.count { it == "task_board_list_columns" })
+        // 批v172 D3: the three per-interface font-scale keys.
+        assertEquals(1, keys.count { it == "session_font_scale" })
+        assertEquals(1, keys.count { it == "inbox_font_scale" })
+        assertEquals(1, keys.count { it == "taskhub_font_scale" })
+        // 批v172 D4/D5: light paper variant + body font ids.
+        assertEquals(1, keys.count { it == "light_surface_id" })
+        assertEquals(1, keys.count { it == "app_font_id" })
+        // 批v196: agent-options sheet density keys.
+        assertEquals(1, keys.count { it == "agent_options_model_columns" })
+        assertEquals(1, keys.count { it == "agent_options_config_columns" })
+        // 批v172 D7/补充1: quick-save memory + the workbench quick-card list.
+        assertEquals(1, keys.count { it == "workbench_quick_cards" })
+        assertEquals(1, keys.count { it == "quick_save_last_server" })
+        assertEquals(1, keys.count { it == "quick_save_last_dir" })
         // And no key collides with another at all.
         assertEquals(keys.size, keys.toSet().size)
+    }
+
+    @Test
+    fun `quick cards default to the pre-v172 four and roundtrip`() = runBlocking {
+        // 批v172 补充1/D7: a missing key must NOT read as "no cards" — upgrade
+        // has to keep the row the user already had. An explicitly stored empty
+        // string IS "all off" (the user's choice, not corruption). quickSave is
+        // opt-in: it joins only when the toggle adds it.
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            assertEquals(
+                AppSettings.DEFAULT_WORKBENCH_QUICK_CARDS,
+                store.settings.first().workbenchQuickCards,
+            )
+            assertEquals(listOf("quickTask", "folders", "search", "newSession"), store.settings.first().workbenchQuickCards)
+            store.setWorkbenchQuickCards(listOf("quickTask", "quickSave", "stale-id"))
+            store.setQuickSaveLast("srv-1", "notes/sub")
+            val s = store.settings.first()
+            assertEquals(listOf("quickTask", "quickSave", "stale-id"), s.workbenchQuickCards)
+            assertEquals("srv-1", s.quickSaveLastServer)
+            assertEquals("notes/sub", s.quickSaveLastDir)
+            // All-off is a legal explicit state.
+            store.setWorkbenchQuickCards(emptyList())
+            assertTrue(store.settings.first().workbenchQuickCards.isEmpty())
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
     }
 
     @Test
@@ -132,6 +184,16 @@ class AppSettingsStoreTest {
         assertEquals(setOf("kanban", "list"), TASK_BOARD_LAYOUTS)
         assertEquals(2, s.taskBoardKanbanColumns)
         assertEquals(1, s.taskBoardListColumns)
+    }
+
+    @Test
+    fun `interface font scales default to follow global`() {
+        // 批v172 D3: 0 = follow the global font scale — existing users keep
+        // today's look until they set a per-interface value.
+        val s = AppSettings()
+        assertEquals(0f, s.sessionFontScale)
+        assertEquals(0f, s.inboxFontScale)
+        assertEquals(0f, s.taskhubFontScale)
     }
 
     @Test
@@ -260,9 +322,14 @@ class AppSettingsStoreTest {
             s = store.settings.first()
             assertTrue(s.notifyTaskResultsEnabled)
             assertTrue(s.notifyDeviceEventsEnabled)
-            // The untouched interactive/keepalive pair stays at its own values.
+            // The untouched interactive switch stays at its default; keepalive's
+            // default flipped to true in 批v176 (reliability-first), so a fresh
+            // store decodes true — then an explicit OFF roundtrip proves the
+            // setter still persists (the default must not mask a broken write).
             assertTrue(s.notifyInteractiveEnabled)
-            assertFalse(s.keepAliveEnabled)
+            assertTrue(s.keepAliveEnabled)
+            store.setKeepAliveEnabled(false)
+            assertFalse(store.settings.first().keepAliveEnabled)
         } finally {
             scope.cancel()
             tmp.delete()
@@ -289,6 +356,231 @@ class AppSettingsStoreTest {
             assertTrue(s.projectChipSortByCount)
             store.setProjectChipSortByCount(false)
             assertFalse(store.settings.first().projectChipSortByCount)
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `v172 interface font scales survive a real datastore roundtrip`() = runBlocking {
+        // 批v172 D3: read-side guard for the three per-interface scales — the
+        // setter band (0.5..2) and the 0 = follow-global sentinel must both
+        // survive prefs → AppSettings, or the shell would scale the wrong tab.
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            store.setSessionFontScale(1.3f)
+            store.setInboxFontScale(0.85f)
+            store.setTaskhubFontScale(1.15f)
+            val s = store.settings.first()
+            assertEquals(1.3f, s.sessionFontScale)
+            assertEquals(0.85f, s.inboxFontScale)
+            assertEquals(1.15f, s.taskhubFontScale)
+            // Out-of-band values clamp into 0.5..2; ≤0 means "follow global".
+            store.setSessionFontScale(9f)
+            store.setInboxFontScale(-3f)
+            store.setTaskhubFontScale(0f)
+            val coerced = store.settings.first()
+            assertEquals(2f, coerced.sessionFontScale)
+            assertEquals(0f, coerced.inboxFontScale)
+            assertEquals(0f, coerced.taskhubFontScale)
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `v172 light surface and app font default to stock ids`() {
+        // 批v172 D4/D5: existing users keep today's look until they pick one.
+        val s = AppSettings()
+        assertEquals("default", s.lightSurfaceId)
+        assertEquals("system", s.appFontId)
+    }
+
+    @Test
+    fun `v172 light surface and app font ids survive a datastore roundtrip`() = runBlocking {
+        // The store persists raw ids; LightSurface.from / AppFont.from coerce
+        // unknown ones at the theme layer — pin that contract end to end.
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            store.setLightSurface("parchment")
+            store.setAppFont("wenkai")
+            val s = store.settings.first()
+            assertEquals("parchment", s.lightSurfaceId)
+            assertEquals("wenkai", s.appFontId)
+            // Unknown ids pass through raw (the theme coerces, not the store).
+            store.setLightSurface("nonsense")
+            store.setAppFont("nonsense")
+            val raw = store.settings.first()
+            assertEquals("nonsense", raw.lightSurfaceId)
+            assertEquals("nonsense", raw.appFontId)
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `v196 agent option column prefs default and roundtrip`() = runBlocking {
+        // Model density is opt-in (1); lower options default to automatic.
+        // Corrupt numeric prefs clamp at read time so a bad write can't break UI.
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            assertEquals(1, store.settings.first().agentOptionsModelColumns)
+            assertEquals(0, store.settings.first().agentOptionsConfigColumns)
+            store.setAgentOptionsModelColumns(2)
+            store.setAgentOptionsConfigColumns(3)
+            val expanded = store.settings.first()
+            assertEquals(2, expanded.agentOptionsModelColumns)
+            assertEquals(3, expanded.agentOptionsConfigColumns)
+            store.setAgentOptionsModelColumns(9)
+            store.setAgentOptionsConfigColumns(4)
+            val coerced = store.settings.first()
+            assertEquals(2, coerced.agentOptionsModelColumns)
+            assertEquals(3, coerced.agentOptionsConfigColumns)
+            store.setAgentOptionsConfigColumns(0)
+            assertEquals(0, store.settings.first().agentOptionsConfigColumns)
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `审查R1 - enabling devices on a never-customized order materializes the full bar`() = runBlocking {
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            store.setDevicesTabEnabled(true)
+            val settings = store.settings.first()
+            assertTrue(settings.devicesTabEnabled)
+            // Empty saved order → the whole bar materialized, DEVICES before 设置
+            // (plain appending would have put DEVICES at the HEAD via the resolver).
+            assertEquals(
+                listOf("activity", "chats", "inbox", "tasks", "devices", "settings"),
+                settings.homeTabOrder,
+            )
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `审查R1 - enabling with a saved order parks devices right before settings`() = runBlocking {
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            store.setHomeTabOrder(listOf("chats", "settings"))
+            store.setDevicesTabEnabled(true)
+            // The setter resolves against the full route list, so the saved pair
+            // grows its missing tabs as a TAIL; devices lands right before the
+            // saved settings. Contains "chats" → the read-side migration is a no-op.
+            assertEquals(
+                listOf("chats", "devices", "settings", "activity", "inbox", "tasks"),
+                store.settings.first().homeTabOrder,
+            )
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `审查R1 - a saved order already mentioning devices stays untouched`() = runBlocking {
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            store.setHomeTabOrder(listOf("activity", "settings", "devices"))
+            store.setDevicesTabEnabled(true)
+            // The setter must not touch an order that already mentions devices.
+            // The READ-side migrateHomeTabOrder (v152 spec: a saved order without
+            // 会话 gains it right after 动态) still applies on the way out.
+            assertEquals(
+                listOf("activity", "chats", "settings", "devices"),
+                store.settings.first().homeTabOrder,
+            )
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `审查R1 - disabling keeps the order and only flips the flag`() = runBlocking {
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            store.setDevicesTabEnabled(true)
+            store.setDevicesTabEnabled(false)
+            val settings = store.settings.first()
+            assertFalse(settings.devicesTabEnabled)
+            assertEquals(
+                listOf("activity", "chats", "inbox", "tasks", "devices", "settings"),
+                settings.homeTabOrder,
+            )
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+    @Test
+    fun `批v181 - device chip columns defaults to two and setter coerces into range`() = runBlocking {
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings-chip.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            assertEquals(2, store.settings.first().deviceChipColumns)
+
+            store.setDeviceChipColumns(3)
+            assertEquals(2, store.settings.first().deviceChipColumns)
+            store.setDeviceChipColumns(0)
+            assertEquals(1, store.settings.first().deviceChipColumns)
+            store.setDeviceChipColumns(1)
+            assertEquals(1, store.settings.first().deviceChipColumns)
         } finally {
             scope.cancel()
             tmp.delete()

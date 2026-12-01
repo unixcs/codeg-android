@@ -39,6 +39,17 @@ class CodegClientStaticTest {
     }
 
     @Test
+    fun `normalizeBaseUrl defaults http scheme and strips pasted api suffix`() {
+        // 批v200 (R7 🟡 / R10 #6): a bare host:port failed at request time with a
+        // cryptic scheme error; a documented /api suffix 404'd forever (doubled).
+        assertEquals("http://192.168.1.5:3000", CodegClient.normalizeBaseUrl("192.168.1.5:3000"))
+        assertEquals("http://host:3080", CodegClient.normalizeBaseUrl("http://host:3080/api"))
+        assertEquals("https://host", CodegClient.normalizeBaseUrl("https://host/api/"))
+        // Hosts that merely CONTAIN /api are untouched.
+        assertEquals("https://api.example.com", CodegClient.normalizeBaseUrl("https://api.example.com"))
+    }
+
+    @Test
     fun `decodeAgentList decodes the newest agent types and drops still-unknown ones`() {
         // code_buddy / kimi_code / pi / grok are now first-class AgentType values, so
         // they decode (grok also carries its own config payload). A genuinely-unknown

@@ -62,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,7 +154,16 @@ private sealed interface ChannelEditorTarget {
 fun ChatChannelsContent(viewModel: ChatChannelsViewModel = hiltViewModel()) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
-    var editor by remember { mutableStateOf<ChannelEditorTarget?>(null) }
+    // 批v165 R3 (P1): rotation-proof — the editor is a full-screen dialog over a
+    // half-typed bot token; plain remember dropped ALL of it on rotate. The
+    // target is re-derived from the VM-held channel list each composition.
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var editorChannelId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val editor: ChannelEditorTarget? = when {
+        editorChannelId != null -> ui.channels.firstOrNull { it.id == editorChannelId }?.let { ChannelEditorTarget.Edit(it) }
+        editorOpen -> ChannelEditorTarget.Add
+        else -> null
+    }
     var showGlobal by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<ChatChannelInfo?>(null) }
 
@@ -178,7 +188,7 @@ fun ChatChannelsContent(viewModel: ChatChannelsViewModel = hiltViewModel()) {
                         EmptyState(
                             Icons.Rounded.NotificationsActive, stringResource(R.string.cc_no_chat_channels),
                             stringResource(R.string.cc_empty_subtitle),
-                            actionLabel = stringResource(R.string.cc_add_channel), onAction = { editor = ChannelEditorTarget.Add },
+                            actionLabel = stringResource(R.string.cc_add_channel), onAction = { editorOpen = true; editorChannelId = null },
                         )
                     }
                 } else {
@@ -200,8 +210,9 @@ fun ChatChannelsContent(viewModel: ChatChannelsViewModel = hiltViewModel()) {
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.bgElevated.copy(alpha = 0.5f)).clickable { showGlobal = true }.padding(13.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp),
                     ) {
-                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(colors.accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Tune, null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                        // 批v170 克制化：导航入口图标块走中性低透明底。
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(colors.textPrimary.copy(alpha = 0.06f)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Tune, null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                         }
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.cc_message_settings), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
@@ -215,7 +226,7 @@ fun ChatChannelsContent(viewModel: ChatChannelsViewModel = hiltViewModel()) {
 
         // Add FAB.
         FloatingActionButton(
-            onClick = { editor = ChannelEditorTarget.Add },
+            onClick = { editorOpen = true; editorChannelId = null },
             modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
             containerColor = colors.accent,
             contentColor = colors.onAccent,
@@ -238,7 +249,7 @@ fun ChatChannelsContent(viewModel: ChatChannelsViewModel = hiltViewModel()) {
         if (channel != null) {
             ChatChannelDetailDialog(
                 channel = channel, detail = detail, viewModel = viewModel,
-                onEdit = { editor = ChannelEditorTarget.Edit(channel) },
+                onEdit = { editorChannelId = channel.id; editorOpen = true },
                 onDismiss = { viewModel.closeDetail() },
             )
         }
@@ -250,7 +261,7 @@ fun ChatChannelsContent(viewModel: ChatChannelsViewModel = hiltViewModel()) {
         ChatChannelEditorDialog(
             existing = existing,
             viewModel = viewModel,
-            onDismiss = { editor = null },
+            onDismiss = { editorOpen = false; editorChannelId = null },
         )
     }
 
@@ -332,7 +343,7 @@ private fun ChatChannelDetailDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = CodegTheme.colors
-    var showQR by remember { mutableStateOf(false) }
+    var showQR by rememberSaveable { mutableStateOf(false) }
     var confirmRemoveToken by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -524,9 +535,10 @@ private fun WeixinQRDialog(channelId: Int, viewModel: ChatChannelsViewModel, onC
     val connectedText = stringResource(R.string.cc_connected)
     val qrExpiredText = stringResource(R.string.cc_qr_expired)
     val scannedConfirmText = stringResource(R.string.cc_scanned_confirm)
-    var attempt by remember { mutableStateOf(0) }
-    var phase by remember { mutableStateOf(QrPhase.LOADING) }
-    var statusText by remember { mutableStateOf(loadingQrText) }
+    // 批v165 R3 (P2): survive rotation mid-pairing (the QR image itself re-fetches).
+    var attempt by rememberSaveable { mutableStateOf(0) }
+    var phase by rememberSaveable { mutableStateOf(QrPhase.LOADING) }
+    var statusText by rememberSaveable { mutableStateOf(loadingQrText) }
     var image by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
 
     LaunchedEffect(attempt) {
@@ -572,7 +584,7 @@ private fun WeixinQRDialog(channelId: Int, viewModel: ChatChannelsViewModel, onC
                     FilledTonalButton(
                         onClick = { attempt++ },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.accent.copy(alpha = 0.14f), contentColor = colors.accent),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.textPrimary.copy(alpha = 0.10f), contentColor = colors.textPrimary),
                     ) {
                         Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

@@ -13,6 +13,7 @@ import app.codeg.android.core.model.FolderDetail
 import app.codeg.android.core.model.FolderVisibility
 import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.displayMessage
+import app.codeg.android.core.notify.TaskResultNotifier
 import app.codeg.android.di.ApplicationScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,8 @@ class GeneralViewModel @Inject constructor(
     private val draftFolderPrefs: DraftFolderPrefsStore,
     /** 批v160 W9: the settings section's project list (names + order editing). */
     val sessionProjectRepo: SessionProjectRepository,
+    /** 批v176: 「发测试通知」 posts through the real notifier's channel path. */
+    private val taskResultNotifier: TaskResultNotifier,
     @ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
 
@@ -192,6 +195,14 @@ class GeneralViewModel @Inject constructor(
 
     private fun reload() = load()
 
+    /** 批v180-B: the opt-in sixth tab. The order parking moved INTO the store's
+     *  setter (批v180 审查R1) — one atomic edit, resolved against the full route
+     *  list so an empty saved order materializes the whole bar instead of
+     *  letting the resolver promote devices to the head. */
+    fun setDevicesTabEnabled(enabled: Boolean) = launchPersist {
+        appSettingsStore.setDevicesTabEnabled(enabled)
+    }
+
     fun setHomeTabOrder(routes: List<String>) = launchPersist {
         appSettingsStore.setHomeTabOrder(routes)
     }
@@ -237,6 +248,37 @@ class GeneralViewModel @Inject constructor(
         appSettingsStore.setTaskSwipeMode(mode)
     }
 
+    // ---- 批v168: session row's left/right swipe bindings ----
+
+    fun setSessionSwipeLeft(action: String) = launchPersist {
+        appSettingsStore.setSessionSwipeLeftAction(action)
+    }
+
+    fun setSessionSwipeRight(action: String) = launchPersist {
+        appSettingsStore.setSessionSwipeRightAction(action)
+    }
+
+    // 批v171 N7: the swipe master switches + the inbox bindings; N3: classic look.
+    fun setSessionSwipeEnabled(enabled: Boolean) = launchPersist {
+        appSettingsStore.setSessionSwipeEnabled(enabled)
+    }
+
+    fun setInboxSwipeLeft(action: String) = launchPersist {
+        appSettingsStore.setInboxSwipeLeftAction(action)
+    }
+
+    fun setInboxSwipeRight(action: String) = launchPersist {
+        appSettingsStore.setInboxSwipeRightAction(action)
+    }
+
+    fun setInboxSwipeEnabled(enabled: Boolean) = launchPersist {
+        appSettingsStore.setInboxSwipeEnabled(enabled)
+    }
+
+    fun setClassicLook(enabled: Boolean) = launchPersist {
+        appSettingsStore.setClassicLook(enabled)
+    }
+
     // ---- 批v161: task-board shape + per-layout column count ----
 
     /** "kanban" (web-parity board) or "list" (four status tabs + one list). */
@@ -252,6 +294,16 @@ class GeneralViewModel @Inject constructor(
     /** List mode's column count (1 or 2). */
     fun setTaskBoardListColumns(columns: Int) = launchPersist {
         appSettingsStore.setTaskBoardListColumns(columns)
+    }
+
+    /** 批v196: agent-options model rows/grid density (1 or 2). */
+    fun setAgentOptionsModelColumns(columns: Int) = launchPersist {
+        appSettingsStore.setAgentOptionsModelColumns(columns)
+    }
+
+    /** 批v196: mode/effort/config density (1..3). */
+    fun setAgentOptionsConfigColumns(columns: Int) = launchPersist {
+        appSettingsStore.setAgentOptionsConfigColumns(columns)
     }
 
     // ---- 批v160 W9: session chip row — project order + count sort ----
@@ -324,6 +376,26 @@ class GeneralViewModel @Inject constructor(
         appSettingsStore.setNotifyTaskResultsEnabled(enabled)
     }
 
+    /** 批v176: 任务完成 · 悬浮提醒 toggle (HIGH vs DEFAULT channel choice). */
+    fun setNotifyTaskHeadsUp(enabled: Boolean) = launchPersist {
+        appSettingsStore.setNotifyTaskHeadsUp(enabled)
+    }
+
+    /** 批v179: 回合完成提醒 toggle (its own gate, default OFF). */
+    fun setNotifyTurnEnabled(enabled: Boolean) = launchPersist {
+        appSettingsStore.setNotifyTurnEnabled(enabled)
+    }
+
+    /** 批v177: AI 回复分享按钮 toggle（AppSettings 本地开关）. */
+    fun setShareAssistantMessages(enabled: Boolean) = launchPersist {
+        appSettingsStore.setShareAssistantMessages(enabled)
+    }
+
+    /** 批v176: 「发测试通知」 — one real notification through the live path. */
+    fun sendTestNotification() {
+        runCatching { taskResultNotifier.postTestNotification() }
+    }
+
     /** 系统级通知体系: 设备离线提醒 toggle. */
     fun setNotifyDeviceEventsEnabled(enabled: Boolean) = launchPersist {
         appSettingsStore.setNotifyDeviceEventsEnabled(enabled)
@@ -337,6 +409,35 @@ class GeneralViewModel @Inject constructor(
 
     fun setFontScale(scale: Float) = launchPersist {
         appSettingsStore.setFontScale(scale)
+    }
+
+    /** 批v172 D4: light paper variant (theme layer coerces unknown ids). */
+    fun setLightSurface(id: String) = launchPersist {
+        appSettingsStore.setLightSurface(id)
+    }
+
+    /** 批v172 D5: body font (theme layer coerces unknown ids). */
+    fun setAppFont(id: String) = launchPersist {
+        appSettingsStore.setAppFont(id)
+    }
+
+    /** 批v172 补充1: which workbench quick-row cards are visible. */
+    fun setWorkbenchQuickCards(cards: List<String>) = launchPersist {
+        appSettingsStore.setWorkbenchQuickCards(cards)
+    }
+
+
+    /** 批v172 D3: per-interface font scales (0 = follow global). */
+    fun setSessionFontScale(scale: Float) = launchPersist {
+        appSettingsStore.setSessionFontScale(scale)
+    }
+
+    fun setInboxFontScale(scale: Float) = launchPersist {
+        appSettingsStore.setInboxFontScale(scale)
+    }
+
+    fun setTaskhubFontScale(scale: Float) = launchPersist {
+        appSettingsStore.setTaskhubFontScale(scale)
     }
 
     // ---- New-session default folder (batch v134; per-server device-local prefs) ----

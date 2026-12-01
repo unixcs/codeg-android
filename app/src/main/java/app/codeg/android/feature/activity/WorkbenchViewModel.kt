@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
@@ -302,6 +303,10 @@ class WorkbenchViewModel @Inject constructor(
     private var lastSeenTick = -1
     private var lastSeenScope: Pair<String?, Boolean>? = null
     private var wasVisible = false
+    // 批v165 R5: last-seen profiles for the tick bump — must live outside the
+    // subscription (the old drop(1) reset per resubscribe and could eat the
+    // first real change after a recovery).
+    private var lastProfiles: List<ServerProfile>? = null
 
     init {
         viewModelScope.launch { pollLoop() }
@@ -310,7 +315,14 @@ class WorkbenchViewModel @Inject constructor(
         repository.profiles
             .map { list -> list.filter { it.visible && it.includeInAll } }
             .distinctUntilChanged()
-            .onEach { _refreshTick.value += 1 }
+            // 批v165 R5: bump on a real change versus the last value this VM
+            // saw (cold-start replay included). The old drop(1) counted per
+            // subscription — a retryWhen resubscribe reset it and could eat
+            // the first real change after a recovery.
+            .onEach { list ->
+                if (lastProfiles != null && list != lastProfiles) _refreshTick.value += 1
+                lastProfiles = list
+            }
             .retryWhen { _, attempt ->
                 delay(if (attempt < 3) 1_000 else 5_000)
                 true
@@ -335,6 +347,13 @@ class WorkbenchViewModel @Inject constructor(
                 repository.activityAll,
             ) { tick, active, fg, selectedId, allMode ->
                     RoundSignal(tick, active, fg, selectedId, allMode) }
+                .retryWhen { _, attempt ->
+                        // 批v165 R1 (P0): a DataStore read failure upstream must resubscribe — a
+                        // bare collector dying here is the v130 crash class (process kill from a
+                        // screen entry) AND "deaf for life" if it never re-arms.
+                        kotlinx.coroutines.delay(if (attempt < 3) 1_000 else 5_000)
+                        true
+                }
                 .collectLatest { signal ->
                     val (tick, active, fg, selectedId, allMode) = signal
                     if (active && fg) {

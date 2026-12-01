@@ -38,6 +38,10 @@ data class AppSettings(
     val hiddenHomeTabs: List<String> = emptyList(),
     /** Route name of the tab the app opens on cold start (default: activity). */
     val startTab: String = DEFAULT_START_TAB,
+    /** 批v180-B: opt-in sixth bottom tab into the devices overview. Default OFF —
+     *  the projects tab (文件) and the ball's devicesOverview action already reach
+     *  the same screen; the tab is for people who want it pinned in the bar. */
+    val devicesTabEnabled: Boolean = false,
     /** 批v152: workbench 总览区 (stats + quick row) folded by default on cold start.
      *  A per-session manual toggle still wins for the rest of the process. */
     val workbenchOverviewExpandedDefault: Boolean = true,
@@ -66,13 +70,33 @@ data class AppSettings(
     /** 系统级通知体系: task-board outcomes (done / failed) + turn completions
      *  posted on the task_results channel. Default ON. */
     val notifyTaskResultsEnabled: Boolean = true,
+    /** 批v176: 任务完成 · 悬浮提醒 — ON posts result notifications on the HIGH
+     *  `task_results_priority` channel (banner + lock-screen), OFF falls back to
+     *  the DEFAULT `task_results` channel (shade only). Default ON. */
+    val notifyTaskHeadsUp: Boolean = true,
+    /** 批v179: 回合完成提醒 — its own gate (was lumped in with task results).
+     *  批v199 default ON (was OFF): the shipped OFF default silently ate every
+     *  per-turn alert for upgraders who never touched the new switch — reported
+     *  as "最新几个版本收不到任务完成通知". Pre-v179 behaviour (alert on) is the
+     *  expectation; the heads-up switch already carries the noise. Users who
+     *  explicitly turned it off keep their stored value. */
+    val notifyTurnEnabled: Boolean = true,
     /** 系统级通知体系: device-offline alerts on the silent device_events channel.
      *  Default ON. */
     val notifyDeviceEventsEnabled: Boolean = true,
     /** 批v160 W8: keep the interaction listener alive in the background via a
-     *  foreground service (dataSync). Default OFF — it costs battery; users on
-     *  aggressive OEM ROMs opt in. */
-    val keepAliveEnabled: Boolean = false,
+     *  foreground service (dataSync). 批v176 default ON: notifications are the
+     *  feature's whole point and a killed process is blind to every event
+     *  stream; the owner is a single user who prefers reliability, and the
+     *  persistent LOW-priority shade row can be dismissed. Users who explicitly
+     *  turned it off keep their stored value. */
+    val keepAliveEnabled: Boolean = true,
+    /** 批v177: show a native-share button in each AI reply's footer (session
+     *  detail timeline). Default ON. */
+    val shareAssistantMessages: Boolean = true,
+    /** 批v195: the doc preview's last-used share format — "text"/"file"; null
+     *  = first use, the smart default applies (long doc → file). */
+    val docShareMode: String? = null,
     /** 批v160 W5: the Tasks tab's horizontal-swipe semantics — "segments" =
      *  step between the board's four kanban columns (default), "devices" =
      *  the cross-device sequence (the pre-v160 behavior). */
@@ -86,9 +110,56 @@ data class AppSettings(
     /** 批v161: list mode's column count — 1 (default, the classic single list)
      *  or 2 (a denser two-column grid). */
     val taskBoardListColumns: Int = DEFAULT_TASK_BOARD_LIST_COLUMNS,
+    /** 批v174 P2: the projects tab's layout — 1 (the classic single grouped
+     *  list) or 2 (a card grid; actual columns scale with width, 2 on phones
+     *  / 3 on tablets). Default 2 per 拍板 P2 (卡片网格 + 顶栏切换 + 记忆). */
+    val projectListColumns: Int = DEFAULT_PROJECT_LIST_COLUMNS,
+    /** 批v179: the 添加到项目 sheet's grid columns — 1 (classic single list),
+     *  2 (default, denser two-column cards) or 3 (wide screens). */
+    val addToProjectColumns: Int = DEFAULT_ADD_TO_PROJECT_COLUMNS,
+    /** 批v181: the devices-overview folder-chip grid — 1 (full-width rows)
+     *  or 2 (default, two equal-width columns per row). */
+    val deviceChipColumns: Int = DEFAULT_DEVICE_CHIP_COLUMNS,
+    /** 批v196: agent-options model picker layout — 1 = the official-style,
+     *  easy-to-hit single rows; 2 = an optional denser two-column grid. */
+    val agentOptionsModelColumns: Int = DEFAULT_AGENT_OPTIONS_MODEL_COLUMNS,
+    /** 批v197: agent-options mode/effort/config layout — 0 = automatic
+     *  (1..3 columns from label length), or an explicit 1..3 columns. Long
+     *  labels still fall back to a single column at render time. */
+    val agentOptionsConfigColumns: Int = DEFAULT_AGENT_OPTIONS_CONFIG_COLUMNS,
+    /** 批v179: the sheet's project order — "count" (most sessions first, the
+     *  拍板 default), "manual" (sortOrder), "name", "created" (newest first). */
+    val addToProjectSort: String = DEFAULT_ADD_TO_PROJECT_SORT,
+    /** 批v183: the file browsers' sort — "name" (dirs first, alpha, the legacy
+     *  order), "size" (dirs first by name, then biggest files first), 批v194 adds
+     *  "time" (mtime, dirs keep alpha) and "type" (extension alpha). */
+    val fileSortMode: String = DEFAULT_FILE_SORT_MODE,
+    /** 批v194: the sort direction. The absent-flag default resolves per mode at
+     *  read time ([defaultFileSortDesc]) — legacy "size" was biggest-first and
+     *  "time" exists to surface the just-written file, so both ship descending. */
+    val fileSortDesc: Boolean = false,
+    /** 批v179: the 动态 tab's RECENT window in hours — 24 (default), 48, 72
+     *  (3 days), 120 (5), 168 (7) or 0 = everything the feed has loaded. */
+    val activityWindowHours: Int = DEFAULT_ACTIVITY_WINDOW_HOURS,
+    /** 批v179: show only RECENT sessions that finished unread (the blue dot). */
+    val activityUnreadOnly: Boolean = false,
     /** 批v160 W9: the top chip row's dimension on 动态/会话 — "devices" (default,
      *  the pre-v160 row) or "projects" (全部 + project chips + 未添加). */
     val sessionChipMode: String = DEFAULT_SESSION_CHIP_MODE,
+    /** 批v168: the session row's swipe bindings — action ids from the long-press
+     *  menu catalog, or "none" to disable that direction (right swipe defaults
+     *  to 加入任务板, left swipe to 复制会话引用). The feature layer resolves the
+     *  id ([app.codeg.android.feature.sessions.SessionSwipeAction.from]). */
+    val sessionSwipeLeftAction: String = DEFAULT_SESSION_SWIPE_LEFT,
+    val sessionSwipeRightAction: String = DEFAULT_SESSION_SWIPE_RIGHT,
+    /** 批v171: master switch for the session-row swipe gestures (default on). */
+    val sessionSwipeEnabled: Boolean = true,
+    /** 批v171: the inbox idea card's swipe bindings (默认左=复制引用 右=派发).
+     *  Ids from INBOX_SWIPE_ACTIONS, or "none". */
+    val inboxSwipeLeftAction: String = DEFAULT_INBOX_SWIPE_LEFT,
+    val inboxSwipeRightAction: String = DEFAULT_INBOX_SWIPE_RIGHT,
+    /** 批v171: master switch for the inbox card swipe gestures (default on). */
+    val inboxSwipeEnabled: Boolean = true,
     /** 批v160 W9: the projects' manual left-to-right chip order (project ids).
      *  Missing ids append after the known ones; stale ids are ignored. */
     val projectChipOrder: List<String> = emptyList(),
@@ -97,6 +168,22 @@ data class AppSettings(
     val projectChipSortByCount: Boolean = false,
     /** Multiplier ladder over the system font scale (0.85 / 1.0 / 1.15 / 1.3). */
     val fontScale: Float = 1f,
+    /** 批v172 D3: per-interface font scale — ABSOLUTE multiplier over the SYSTEM
+     *  scale, replacing the global one for that interface. 0 = follow global.
+     *  Legal values are the FONT_STEPS ladder (or 0); anything else is cleaned
+     *  on read back into the usable band. */
+    val sessionFontScale: Float = 0f,
+    val inboxFontScale: Float = 0f,
+    val taskhubFontScale: Float = 0f,
+    /** 批v171（经典外观）: false = restrained selected-state (v170 浅灰, default),
+     *  true = the pre-v170 accent-fill skin — one toggle, four colour roles. */
+    val classicLook: Boolean = false,
+    /** 批v172 D4: light-mode paper variant ("default"/"parchment"/"sage"/"gray");
+     *  dark mode ignores it. Unknown ids fall back at the theme layer. */
+    val lightSurfaceId: String = DEFAULT_LIGHT_SURFACE,
+    /** 批v172 D5: app-wide body font ("system"/"wenkai"/"serif"); unknown ids
+     *  fall back to the platform default at the theme layer. */
+    val appFontId: String = DEFAULT_APP_FONT,
     /** Dispatch-sheet defaults (v1.0.1-fengx.34): preselected device id, folder
      *  id/name and agent wire name. Blank device / id <= 0 / blank agent = unset
      *  (the sheet opens with its previous no-default behavior). */
@@ -107,32 +194,68 @@ data class AppSettings(
     /** P0: remember the board form's 「创建后立即开始」 choice (default off —
      *  a tap on 创建任务 must not silently start a run). */
     val taskAutoStartDefault: Boolean = false,
+    /** 批v172 补充1: which workbench quick-row cards are visible, in their fixed
+     *  catalog order ("quickTask"/"folders"/"search"/"quickSave"/"newSession").
+     *  Unknown/stale ids are ignored at the widget layer. */
+    val workbenchQuickCards: List<String> = DEFAULT_WORKBENCH_QUICK_CARDS,
+    /** 批v172 D7: the quick-save sheet's last-used device + root-relative dir,
+     *  re-prefilled on the next open (dir only honoured when the device matches). */
+    val quickSaveLastServer: String = "",
+    val quickSaveLastDir: String = "",
 ) {
     companion object {
         // 批v150 §2.1 克制的青蓝：持久化层默认值必须与 AccentPalette.DEFAULT 的
         // id 一致（那边只兜「未知 id」，新用户拿到的是这里的值）。显式选过
         // 配色的用户存的是自己的 id，不受影响。
         const val DEFAULT_ACCENT = "teal"
+        const val DEFAULT_LIGHT_SURFACE = "default"
+        const val DEFAULT_APP_FONT = "system"
+        /** 批v172 补充1: the pre-v172 quick row (4 cards) is the no-pref default;
+         *  quickSave stays opt-in via settings so the row never crowds unprompted. */
+        val DEFAULT_WORKBENCH_QUICK_CARDS = listOf("quickTask", "folders", "search", "newSession")
         // The app opens on the workbench unless the user picked another start tab.
         const val DEFAULT_START_TAB = "activity"
         const val DEFAULT_FLOAT_BALL_SIZE = "medium"
         const val DEFAULT_FLOAT_BALL_CYCLE_DEPTH = 5
         const val DEFAULT_INBOX_IDEA_STYLE = INBOX_IDEA_STYLE_CORNER
         const val DEFAULT_INBOX_COLUMNS = 1
+        // 批v171: inbox card swipe defaults mirror the session row's spirit —
+        // 左滑复制引用，右滑该域的高频主动作（收件箱=派发）。
+        const val DEFAULT_INBOX_SWIPE_LEFT = "copy"
+        const val DEFAULT_INBOX_SWIPE_RIGHT = "dispatch"
         const val DEFAULT_TASK_SWIPE_MODE = TASK_SWIPE_SEGMENTS
         const val DEFAULT_TASK_BOARD_LAYOUT = TASK_BOARD_KANBAN
         const val DEFAULT_TASK_BOARD_KANBAN_COLUMNS = 2
         const val DEFAULT_TASK_BOARD_LIST_COLUMNS = 1
+        // 批v174 P2: the projects tab defaults to the card grid (拍板 P2) — the
+        // top-bar toggle flips back to the single grouped list.
+        const val DEFAULT_PROJECT_LIST_COLUMNS = 2
+        // 批v179: the 添加到项目 sheet defaults to two-column cards ordered by
+        // session count (拍板 2026-11-14 — 常用项目沉底要下滑的痛点).
+        const val DEFAULT_ADD_TO_PROJECT_COLUMNS = 2
+        // 批v181: overview chips default to two columns — the rc.18 single
+        // stack was the "界面乱" complaint.
+        const val DEFAULT_DEVICE_CHIP_COLUMNS = 2
+        // 批v196: default to the precise single-row model picker; density is
+        // opt-in so the first experience keeps generous touch targets.
+        const val DEFAULT_AGENT_OPTIONS_MODEL_COLUMNS = 1
+        const val DEFAULT_AGENT_OPTIONS_CONFIG_COLUMNS = 0
+        const val DEFAULT_ADD_TO_PROJECT_SORT = ADD_TO_PROJECT_SORT_COUNT
+        const val DEFAULT_FILE_SORT_MODE = FILE_SORT_MODE_NAME
+        const val DEFAULT_ACTIVITY_WINDOW_HOURS = 24
         const val DEFAULT_SESSION_CHIP_MODE = SESSION_CHIP_DEVICES
+        const val DEFAULT_SESSION_SWIPE_LEFT = "copy"
+        const val DEFAULT_SESSION_SWIPE_RIGHT = "board"
         /** The initial value [AppSettingsStore.settings] exposes before DataStore's
          *  first emission; used to detect "settings not loaded yet". */
         val INITIAL = AppSettings()
     }
 }
 
-/** The five tab routes in the enum's default order. Kept as plain strings so the
- *  data layer stays free of UI types (feature/main's HomeTab mirrors this list). */
-private val HOME_TAB_ROUTES = listOf("activity", "chats", "inbox", "tasks", "settings")
+/** The tab routes in the enum's default order. Kept as plain strings so the
+ *  data layer stays free of UI types (feature/main's HomeTab mirrors this list).
+ *  批v180-B: "devices" joins (the opt-in overview tab). */
+private val HOME_TAB_ROUTES = listOf("activity", "chats", "inbox", "tasks", "devices", "settings")
 
 /**
  * 批v152 read-side migration: orders saved before 会话 returned as a tab never
@@ -183,6 +306,7 @@ class AppSettingsStore @Inject constructor(
             ),
             hiddenHomeTabs = prefs[HIDDEN_TABS]?.split(',')?.filter { it.isNotBlank() }.orEmpty(),
             startTab = prefs[START_TAB] ?: AppSettings.DEFAULT_START_TAB,
+            devicesTabEnabled = prefs[DEVICES_TAB_ENABLED] ?: false,
             workbenchOverviewExpandedDefault = prefs[WORKBENCH_OVERVIEW_DEFAULT] ?: true,
             workbenchAttentionExpandedDefault = prefs[WORKBENCH_ATTENTION_DEFAULT] ?: true,
             activityDeviceSwipe = prefs[ACTIVITY_DEVICE_SWIPE] ?: false,
@@ -195,8 +319,12 @@ class AppSettingsStore @Inject constructor(
             inboxColumns = (prefs[INBOX_COLUMNS] ?: AppSettings.DEFAULT_INBOX_COLUMNS).coerceIn(1, 2),
             notifyInteractiveEnabled = prefs[NOTIFY_INTERACTIVE_ENABLED] ?: true,
             notifyTaskResultsEnabled = prefs[NOTIFY_TASK_RESULTS_ENABLED] ?: true,
+            notifyTaskHeadsUp = prefs[NOTIFY_TASK_HEADS_UP] ?: true,
+            notifyTurnEnabled = prefs[NOTIFY_TURN_ENABLED] ?: true,
             notifyDeviceEventsEnabled = prefs[NOTIFY_DEVICE_EVENTS_ENABLED] ?: true,
-            keepAliveEnabled = prefs[KEEP_ALIVE_ENABLED] ?: false,
+            keepAliveEnabled = prefs[KEEP_ALIVE_ENABLED] ?: true,
+            shareAssistantMessages = prefs[SHARE_ASSISTANT_MESSAGES] ?: true,
+            docShareMode = prefs[DOC_SHARE_MODE]?.takeIf { it in DOC_SHARE_MODES },
             taskSwipeMode = prefs[TASK_SWIPE_MODE]?.takeIf { it in TASK_SWIPE_MODES }
                 ?: AppSettings.DEFAULT_TASK_SWIPE_MODE,
             taskBoardLayout = prefs[TASK_BOARD_LAYOUT]?.takeIf { it in TASK_BOARD_LAYOUTS }
@@ -205,17 +333,70 @@ class AppSettingsStore @Inject constructor(
                 ?: AppSettings.DEFAULT_TASK_BOARD_KANBAN_COLUMNS).coerceIn(1, 2),
             taskBoardListColumns = (prefs[TASK_BOARD_LIST_COLUMNS]
                 ?: AppSettings.DEFAULT_TASK_BOARD_LIST_COLUMNS).coerceIn(1, 2),
+            projectListColumns = (prefs[PROJECT_LIST_COLUMNS]
+                ?: AppSettings.DEFAULT_PROJECT_LIST_COLUMNS).coerceIn(1, 2),
+            addToProjectColumns = (prefs[ADD_TO_PROJECT_COLUMNS]
+                ?: AppSettings.DEFAULT_ADD_TO_PROJECT_COLUMNS).coerceIn(1, 3),
+            deviceChipColumns = (prefs[DEVICE_CHIP_COLUMNS]
+                ?: AppSettings.DEFAULT_DEVICE_CHIP_COLUMNS).coerceIn(1, 2),
+            agentOptionsModelColumns = (prefs[AGENT_OPTIONS_MODEL_COLUMNS]
+                ?: AppSettings.DEFAULT_AGENT_OPTIONS_MODEL_COLUMNS).coerceIn(1, 2),
+            agentOptionsConfigColumns = (prefs[AGENT_OPTIONS_CONFIG_COLUMNS]
+                ?: AppSettings.DEFAULT_AGENT_OPTIONS_CONFIG_COLUMNS).coerceIn(0, 3),
+            addToProjectSort = prefs[ADD_TO_PROJECT_SORT]?.takeIf { it in ADD_TO_PROJECT_SORTS }
+                ?: AppSettings.DEFAULT_ADD_TO_PROJECT_SORT,
+            fileSortMode = prefs[FILE_SORT_MODE]?.takeIf { it in FILE_SORT_MODES }
+                ?: AppSettings.DEFAULT_FILE_SORT_MODE,
+            fileSortDesc = prefs[FILE_SORT_DESC]
+                ?: defaultFileSortDesc(prefs[FILE_SORT_MODE]),
+            activityWindowHours = (prefs[ACTIVITY_WINDOW_HOURS]
+                ?: AppSettings.DEFAULT_ACTIVITY_WINDOW_HOURS)
+                .takeIf { it in ACTIVITY_WINDOW_HOURS_CHOICES }
+                ?: AppSettings.DEFAULT_ACTIVITY_WINDOW_HOURS,
+            activityUnreadOnly = prefs[ACTIVITY_UNREAD_ONLY] ?: false,
             sessionChipMode = prefs[SESSION_CHIP_MODE]?.takeIf { it in SESSION_CHIP_MODES }
                 ?: AppSettings.DEFAULT_SESSION_CHIP_MODE,
+            sessionSwipeLeftAction = sanitizeSessionSwipeAction(
+                prefs[SESSION_SWIPE_LEFT_ACTION],
+                AppSettings.DEFAULT_SESSION_SWIPE_LEFT,
+            ),
+            sessionSwipeRightAction = sanitizeSessionSwipeAction(
+                prefs[SESSION_SWIPE_RIGHT_ACTION],
+                AppSettings.DEFAULT_SESSION_SWIPE_RIGHT,
+            ),
+            sessionSwipeEnabled = prefs[SESSION_SWIPE_ENABLED] ?: true,
+            inboxSwipeLeftAction = sanitizeInboxSwipeAction(
+                prefs[INBOX_SWIPE_LEFT_ACTION],
+                AppSettings.DEFAULT_INBOX_SWIPE_LEFT,
+            ),
+            inboxSwipeRightAction = sanitizeInboxSwipeAction(
+                prefs[INBOX_SWIPE_RIGHT_ACTION],
+                AppSettings.DEFAULT_INBOX_SWIPE_RIGHT,
+            ),
+            inboxSwipeEnabled = prefs[INBOX_SWIPE_ENABLED] ?: true,
+            classicLook = prefs[CLASSIC_LOOK] ?: false,
+            lightSurfaceId = prefs[LIGHT_SURFACE_ID] ?: AppSettings.DEFAULT_LIGHT_SURFACE,
+            appFontId = prefs[APP_FONT_ID] ?: AppSettings.DEFAULT_APP_FONT,
             projectChipOrder = prefs[PROJECT_CHIP_ORDER]?.split(',')?.filter { it.isNotBlank() }
                 ?: emptyList(),
             projectChipSortByCount = prefs[PROJECT_CHIP_SORT_BY_COUNT] ?: false,
             fontScale = (prefs[FONT_SCALE] ?: 1f).coerceIn(0.5f, 2f),
+            sessionFontScale = cleanInterfaceScale(prefs[SESSION_FONT_SCALE]),
+            inboxFontScale = cleanInterfaceScale(prefs[INBOX_FONT_SCALE]),
+            taskhubFontScale = cleanInterfaceScale(prefs[TASKHUB_FONT_SCALE]),
             dispatchDefaultDevice = prefs[DISPATCH_DEFAULT_DEVICE] ?: "",
             dispatchDefaultFolderId = prefs[DISPATCH_DEFAULT_FOLDER_ID] ?: -1,
             dispatchDefaultFolderName = prefs[DISPATCH_DEFAULT_FOLDER_NAME] ?: "",
             dispatchDefaultAgent = prefs[DISPATCH_DEFAULT_AGENT] ?: "",
             taskAutoStartDefault = prefs[TASK_AUTOSTART_DEFAULT] ?: false,
+            // Missing key = the pre-v172 default four (upgrade must not change the
+            // row); an existing key — even an empty string, i.e. all cards off —
+            // is the user's explicit choice.
+            workbenchQuickCards = prefs[WORKBENCH_QUICK_CARDS]
+                ?.split(',')?.filter { it.isNotBlank() }
+                ?: AppSettings.DEFAULT_WORKBENCH_QUICK_CARDS,
+            quickSaveLastServer = prefs[QUICK_SAVE_LAST_SERVER] ?: "",
+            quickSaveLastDir = prefs[QUICK_SAVE_LAST_DIR] ?: "",
         ).also { latest = it }
     }
 
@@ -255,6 +436,30 @@ class AppSettingsStore @Inject constructor(
 
     suspend fun setAccent(accentId: String) {
         dataStore.edit { it[ACCENT] = accentId }
+    }
+
+    /** 批v172 D4: light paper variant; the theme layer coerces unknown ids. */
+    suspend fun setLightSurface(id: String) {
+        dataStore.edit { it[LIGHT_SURFACE_ID] = id }
+    }
+
+    /** 批v172 D5: body font; the theme layer coerces unknown ids. */
+    suspend fun setAppFont(id: String) {
+        dataStore.edit { it[APP_FONT_ID] = id }
+    }
+
+    /** 批v172 补充1: the workbench quick-row's visible cards (fixed catalog
+     *  order at the widget layer; unknown ids stored verbatim, ignored on read). */
+    suspend fun setWorkbenchQuickCards(cards: List<String>) {
+        dataStore.edit { it[WORKBENCH_QUICK_CARDS] = cards.filter { id -> id.isNotBlank() }.joinToString(",") }
+    }
+
+    /** 批v172 D7: persist the quick-save sheet's last device + dir in one write. */
+    suspend fun setQuickSaveLast(serverId: String, dir: String) {
+        dataStore.edit {
+            it[QUICK_SAVE_LAST_SERVER] = serverId
+            it[QUICK_SAVE_LAST_DIR] = dir
+        }
     }
 
     /** Persist the bottom-tab order as an ordered list of route names. */
@@ -342,6 +547,59 @@ class AppSettingsStore @Inject constructor(
         }
     }
 
+    /** 批v168: persist the session row's left/right swipe bindings; unknown ids
+     *  coerce back to the defaults. */
+    suspend fun setSessionSwipeLeftAction(action: String) {
+        dataStore.edit {
+            it[SESSION_SWIPE_LEFT_ACTION] = sanitizeSessionSwipeAction(
+                action,
+                AppSettings.DEFAULT_SESSION_SWIPE_LEFT,
+            )
+        }
+    }
+
+    suspend fun setSessionSwipeRightAction(action: String) {
+        dataStore.edit {
+            it[SESSION_SWIPE_RIGHT_ACTION] = sanitizeSessionSwipeAction(
+                action,
+                AppSettings.DEFAULT_SESSION_SWIPE_RIGHT,
+            )
+        }
+    }
+
+    /** 批v171: master switches for the two swipe surfaces. */
+    suspend fun setSessionSwipeEnabled(enabled: Boolean) {
+        dataStore.edit { it[SESSION_SWIPE_ENABLED] = enabled }
+    }
+
+    suspend fun setInboxSwipeEnabled(enabled: Boolean) {
+        dataStore.edit { it[INBOX_SWIPE_ENABLED] = enabled }
+    }
+
+    /** 批v171: persist the inbox card's left/right swipe bindings. */
+    suspend fun setInboxSwipeLeftAction(action: String) {
+        dataStore.edit {
+            it[INBOX_SWIPE_LEFT_ACTION] = sanitizeInboxSwipeAction(
+                action,
+                AppSettings.DEFAULT_INBOX_SWIPE_LEFT,
+            )
+        }
+    }
+
+    suspend fun setInboxSwipeRightAction(action: String) {
+        dataStore.edit {
+            it[INBOX_SWIPE_RIGHT_ACTION] = sanitizeInboxSwipeAction(
+                action,
+                AppSettings.DEFAULT_INBOX_SWIPE_RIGHT,
+            )
+        }
+    }
+
+    /** 批v171（经典外观）: persist the selected-state skin toggle. */
+    suspend fun setClassicLook(enabled: Boolean) {
+        dataStore.edit { it[CLASSIC_LOOK] = enabled }
+    }
+
     /** 批v160 W9: persist the projects' manual chip order (ids, left→right). */
     suspend fun setProjectChipOrder(order: List<String>) {
         dataStore.edit { it[PROJECT_CHIP_ORDER] = order.filter { id -> id.isNotBlank() }.joinToString(",") }
@@ -362,6 +620,36 @@ class AppSettingsStore @Inject constructor(
         dataStore.edit { it[NOTIFY_TASK_RESULTS_ENABLED] = enabled }
     }
 
+    /** 批v176: persist the task-result heads-up toggle (channel choice). */
+    suspend fun setNotifyTaskHeadsUp(enabled: Boolean) {
+        dataStore.edit { it[NOTIFY_TASK_HEADS_UP] = enabled }
+    }
+
+    /** 批v179: persist the 回合完成提醒 toggle (its own gate; default ON since 批v199/fac1b11). */
+    suspend fun setNotifyTurnEnabled(enabled: Boolean) {
+        dataStore.edit { it[NOTIFY_TURN_ENABLED] = enabled }
+    }
+
+    /** 批v180-B: persist the devices-overview bottom-tab toggle (default OFF).
+     *  Enabling also parks "devices" in the saved order — inside the SAME edit,
+     *  on the RESOLVED order: a never-customized order is empty, and appending
+     *  to it would let the resolver put DEVICES at the bar's HEAD (orderedBy
+     *  renders known routes first) — the opposite of "right before 设置".
+     *  批v180 审查R1. */
+    suspend fun setDevicesTabEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[DEVICES_TAB_ENABLED] = enabled
+            if (!enabled) return@edit
+            val saved = prefs[TAB_ORDER]?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+            if ("devices" in saved) return@edit
+            val resolved = resolvedTabOrder(saved)
+            val before = resolved.indexOf("settings")
+            val next = if (before < 0) resolved + "devices"
+            else resolved.toMutableList().apply { add(before, "devices") }
+            prefs[TAB_ORDER] = next.joinToString(",")
+        }
+    }
+
     /** 系统级通知体系: persist the device-offline notification toggle. */
     suspend fun setNotifyDeviceEventsEnabled(enabled: Boolean) {
         dataStore.edit { it[NOTIFY_DEVICE_EVENTS_ENABLED] = enabled }
@@ -371,6 +659,11 @@ class AppSettingsStore @Inject constructor(
      *  itself is started/stopped by whoever observes this flow — Application). */
     suspend fun setKeepAliveEnabled(enabled: Boolean) {
         dataStore.edit { it[KEEP_ALIVE_ENABLED] = enabled }
+    }
+
+    /** 批v177: persist the AI-reply share-button toggle. */
+    suspend fun setShareAssistantMessages(enabled: Boolean) {
+        dataStore.edit { it[SHARE_ASSISTANT_MESSAGES] = enabled }
     }
 
     /** 批v160 W5: persist the Tasks tab's swipe semantics; unknown values coerce back. */
@@ -396,10 +689,109 @@ class AppSettingsStore @Inject constructor(
         dataStore.edit { it[TASK_BOARD_LIST_COLUMNS] = columns.coerceIn(1, 2) }
     }
 
+    /** 批v174 P2: persist the projects tab's layout (1 = single list, 2 = card grid). */
+    suspend fun setProjectListColumns(columns: Int) {
+        dataStore.edit { it[PROJECT_LIST_COLUMNS] = columns.coerceIn(1, 2) }
+    }
+
+    /** 批v179: persist the 添加到项目 sheet's column count (1..3). */
+    suspend fun setAddToProjectColumns(columns: Int) {
+        dataStore.edit { it[ADD_TO_PROJECT_COLUMNS] = columns.coerceIn(1, 3) }
+    }
+
+    /** 批v181: persist the overview folder-chip column count (1..2). */
+    suspend fun setDeviceChipColumns(columns: Int) {
+        dataStore.edit { it[DEVICE_CHIP_COLUMNS] = columns.coerceIn(1, 2) }
+    }
+
+    /** 批v196: persist the agent-options model picker column count (1..2). */
+    suspend fun setAgentOptionsModelColumns(columns: Int) {
+        dataStore.edit { it[AGENT_OPTIONS_MODEL_COLUMNS] = columns.coerceIn(1, 2) }
+    }
+
+    /** 批v197: persist the mode/effort/config column count (0 = auto, 1..3). */
+    suspend fun setAgentOptionsConfigColumns(columns: Int) {
+        dataStore.edit { it[AGENT_OPTIONS_CONFIG_COLUMNS] = columns.coerceIn(0, 3) }
+    }
+
+    /** 批v179: persist the sheet's project order mode (whitelist-guarded). */
+    suspend fun setAddToProjectSort(sort: String) {
+        dataStore.edit {
+            it[ADD_TO_PROJECT_SORT] = if (sort in ADD_TO_PROJECT_SORTS) {
+                sort
+            } else {
+                AppSettings.DEFAULT_ADD_TO_PROJECT_SORT
+            }
+        }
+    }
+
+    /** 批v183: persist the file browsers' sort mode (whitelist-guarded). */
+    suspend fun setFileSortMode(mode: String) {
+        dataStore.edit {
+            it[FILE_SORT_MODE] = if (mode in FILE_SORT_MODES) {
+                mode
+            } else {
+                AppSettings.DEFAULT_FILE_SORT_MODE
+            }
+            // R1-B: direction re-defaults per mode (time → desc). Keeping a stale
+            // persisted direction would leave TIME on ascending (oldest first),
+            // defeating the mode's purpose.
+            it.remove(FILE_SORT_DESC)
+        }
+    }
+
+    /** 批v194: persist the file browsers' sort direction. */
+    suspend fun setFileSortDesc(desc: Boolean) {
+        dataStore.edit { it[FILE_SORT_DESC] = desc }
+    }
+
+    /** 批v195: persist the doc preview's share format ("text"/"file"). */
+    suspend fun setDocShareMode(mode: String) {
+        dataStore.edit {
+            if (mode in DOC_SHARE_MODES) {
+                it[DOC_SHARE_MODE] = mode
+            } else {
+                it.remove(DOC_SHARE_MODE)
+            }
+        }
+    }
+
+    /** 批v179: persist the 动态 RECENT window (whitelist-guarded, 0 = all). */
+    suspend fun setActivityWindowHours(hours: Int) {
+        dataStore.edit {
+            it[ACTIVITY_WINDOW_HOURS] = if (hours in ACTIVITY_WINDOW_HOURS_CHOICES) {
+                hours
+            } else {
+                AppSettings.DEFAULT_ACTIVITY_WINDOW_HOURS
+            }
+        }
+    }
+
+    /** 批v179: persist the 未读-only RECENT filter. */
+    suspend fun setActivityUnreadOnly(enabled: Boolean) {
+        dataStore.edit { it[ACTIVITY_UNREAD_ONLY] = enabled }
+    }
+
     /** Persist the font-scale multiplier (coerced to the usable band on read too). */
     suspend fun setFontScale(scale: Float) {
         dataStore.edit { it[FONT_SCALE] = scale.coerceIn(0.5f, 2f) }
     }
+
+    /** 批v172 D3: per-interface scale; 0 = follow the global setting. */
+    suspend fun setSessionFontScale(scale: Float) = setInterfaceScale(SESSION_FONT_SCALE, scale)
+
+    suspend fun setInboxFontScale(scale: Float) = setInterfaceScale(INBOX_FONT_SCALE, scale)
+
+    suspend fun setTaskhubFontScale(scale: Float) = setInterfaceScale(TASKHUB_FONT_SCALE, scale)
+
+    private suspend fun setInterfaceScale(key: Preferences.Key<Float>, scale: Float) {
+        // 0 is the "follow global" sentinel; anything else lands in the band.
+        val v = if (scale <= 0f) 0f else scale.coerceIn(0.5f, 2f)
+        dataStore.edit { it[key] = v }
+    }
+
+    private fun cleanInterfaceScale(raw: Float?): Float =
+        raw?.takeIf { it > 0f }?.coerceIn(0.5f, 2f) ?: 0f
 
     /** Floating-ball position as screen-fraction (fx, fy) in 0..1, or null until the
      *  user first drags the ball. Same separate-flow pattern as [sessionReadMarks]:
@@ -461,12 +853,28 @@ class AppSettingsStore @Inject constructor(
         }
     }
 
+    /** 批v200 (R10 #7): sweep a deleted device's read marks — its keys are
+     *  never hit again and only grow the map. No-op (and no write) when the
+     *  map has no such keys. */
+    suspend fun clearReadMarksForServer(serverId: String) {
+        dataStore.edit { prefs ->
+            val current = prefs[SESSION_READ_MARKS]?.let { raw ->
+                runCatching { Json.decodeFromString(ReadMarksSerde.serializer(), raw).marks }
+                    .getOrDefault(emptyMap())
+            } ?: return@edit
+            val next = current.filterKeys { !it.startsWith("$serverId:") }
+            if (next.size == current.size) return@edit
+            prefs[SESSION_READ_MARKS] = Json.encodeToString(ReadMarksSerde.serializer(), ReadMarksSerde(next))
+        }
+    }
+
     private companion object {
         val MODE = stringPreferencesKey("theme_mode")
         val ACCENT = stringPreferencesKey("accent_id")
         val TAB_ORDER = stringPreferencesKey("home_tab_order")
         val HIDDEN_TABS = stringPreferencesKey("hidden_home_tabs")
         val START_TAB = stringPreferencesKey("start_tab")
+        val DEVICES_TAB_ENABLED = booleanPreferencesKey("devices_tab_enabled")
         val WORKBENCH_OVERVIEW_DEFAULT = booleanPreferencesKey("workbench_overview_expanded_default")
         val WORKBENCH_ATTENTION_DEFAULT = booleanPreferencesKey("workbench_attention_expanded_default")
         val ACTIVITY_DEVICE_SWIPE = booleanPreferencesKey("activity_device_swipe")
@@ -475,6 +883,14 @@ class AppSettingsStore @Inject constructor(
         val FLOAT_BALL_SIZE = stringPreferencesKey("float_ball_size")
         val FLOAT_BALL_CYCLE_DEPTH = intPreferencesKey("float_ball_cycle_depth")
         val FONT_SCALE = floatPreferencesKey("font_scale")
+        val SESSION_FONT_SCALE = floatPreferencesKey("session_font_scale")
+        val INBOX_FONT_SCALE = floatPreferencesKey("inbox_font_scale")
+        val TASKHUB_FONT_SCALE = floatPreferencesKey("taskhub_font_scale")
+        val LIGHT_SURFACE_ID = stringPreferencesKey("light_surface_id")
+        val APP_FONT_ID = stringPreferencesKey("app_font_id")
+        val WORKBENCH_QUICK_CARDS = stringPreferencesKey("workbench_quick_cards")
+        val QUICK_SAVE_LAST_SERVER = stringPreferencesKey("quick_save_last_server")
+        val QUICK_SAVE_LAST_DIR = stringPreferencesKey("quick_save_last_dir")
         val FLOAT_BALL_POS = stringPreferencesKey("float_ball_pos")
         val FLOAT_BALL_BINDINGS = stringPreferencesKey("float_ball_bindings")
         val DISPATCH_DEFAULT_DEVICE = stringPreferencesKey("dispatch_default_device")
@@ -486,13 +902,34 @@ class AppSettingsStore @Inject constructor(
         val INBOX_COLUMNS = intPreferencesKey("inbox_columns")
         val NOTIFY_INTERACTIVE_ENABLED = booleanPreferencesKey("notify_interactive_enabled")
         val NOTIFY_TASK_RESULTS_ENABLED = booleanPreferencesKey("notify_task_results")
+        val NOTIFY_TASK_HEADS_UP = booleanPreferencesKey("notify_task_heads_up")
+        val NOTIFY_TURN_ENABLED = booleanPreferencesKey("notify_turn_enabled")
         val NOTIFY_DEVICE_EVENTS_ENABLED = booleanPreferencesKey("notify_device_events")
         val KEEP_ALIVE_ENABLED = booleanPreferencesKey("keep_alive_enabled")
+        val SHARE_ASSISTANT_MESSAGES = booleanPreferencesKey("share_assistant_messages")
+        val DOC_SHARE_MODE = stringPreferencesKey("doc_share_mode")
         val TASK_SWIPE_MODE = stringPreferencesKey("task_swipe_mode")
         val TASK_BOARD_LAYOUT = stringPreferencesKey("task_board_layout")
         val TASK_BOARD_KANBAN_COLUMNS = intPreferencesKey("task_board_kanban_columns")
         val TASK_BOARD_LIST_COLUMNS = intPreferencesKey("task_board_list_columns")
+        val PROJECT_LIST_COLUMNS = intPreferencesKey("project_list_columns")
+        val ADD_TO_PROJECT_COLUMNS = intPreferencesKey("add_to_project_columns")
+        val DEVICE_CHIP_COLUMNS = intPreferencesKey("device_chip_columns")
+        val AGENT_OPTIONS_MODEL_COLUMNS = intPreferencesKey("agent_options_model_columns")
+        val AGENT_OPTIONS_CONFIG_COLUMNS = intPreferencesKey("agent_options_config_columns")
+        val ADD_TO_PROJECT_SORT = stringPreferencesKey("add_to_project_sort")
+        val FILE_SORT_MODE = stringPreferencesKey("file_sort_mode")
+        val FILE_SORT_DESC = booleanPreferencesKey("file_sort_desc")
+        val ACTIVITY_WINDOW_HOURS = intPreferencesKey("activity_window_hours")
+        val ACTIVITY_UNREAD_ONLY = booleanPreferencesKey("activity_unread_only")
         val SESSION_CHIP_MODE = stringPreferencesKey("session_chip_mode")
+        val SESSION_SWIPE_LEFT_ACTION = stringPreferencesKey("session_swipe_left_action")
+        val SESSION_SWIPE_RIGHT_ACTION = stringPreferencesKey("session_swipe_right_action")
+        val SESSION_SWIPE_ENABLED = booleanPreferencesKey("session_swipe_enabled")
+        val INBOX_SWIPE_LEFT_ACTION = stringPreferencesKey("inbox_swipe_left_action")
+        val INBOX_SWIPE_RIGHT_ACTION = stringPreferencesKey("inbox_swipe_right_action")
+        val INBOX_SWIPE_ENABLED = booleanPreferencesKey("inbox_swipe_enabled")
+        val CLASSIC_LOOK = booleanPreferencesKey("classic_look")
         val PROJECT_CHIP_ORDER = stringPreferencesKey("project_chip_order")
         val PROJECT_CHIP_SORT_BY_COUNT = booleanPreferencesKey("project_chip_sort_by_count")
     }
@@ -525,6 +962,76 @@ val TASK_BOARD_LAYOUTS = setOf(TASK_BOARD_KANBAN, TASK_BOARD_LIST)
 const val SESSION_CHIP_DEVICES = "devices"
 const val SESSION_CHIP_PROJECTS = "projects"
 val SESSION_CHIP_MODES = setOf(SESSION_CHIP_DEVICES, SESSION_CHIP_PROJECTS)
+
+/** Legal file-browser sort modes (批v183, 批v194 adds time/type) — the shared
+ *  sortItems branches on these. */
+const val FILE_SORT_MODE_NAME = "name"
+const val FILE_SORT_MODE_SIZE = "size"
+const val FILE_SORT_MODE_TIME = "time"
+const val FILE_SORT_MODE_TYPE = "type"
+val FILE_SORT_MODES = setOf(FILE_SORT_MODE_NAME, FILE_SORT_MODE_SIZE, FILE_SORT_MODE_TIME, FILE_SORT_MODE_TYPE)
+
+/** 批v195: legal doc-preview share formats — the store branches on these. */
+const val DOC_SHARE_MODE_TEXT = "text"
+const val DOC_SHARE_MODE_FILE = "file"
+val DOC_SHARE_MODES = setOf(DOC_SHARE_MODE_TEXT, DOC_SHARE_MODE_FILE)
+
+/** 批v194: default direction when the flag pref is absent — size/time descend
+ *  (the legacy "size" was biggest-first; "time" exists to surface the newest
+ *  file), name/type ascend. A corrupt mode string reads as ascending, matching
+ *  the "name" fallback. */
+internal fun defaultFileSortDesc(mode: String?): Boolean =
+    mode == FILE_SORT_MODE_SIZE || mode == FILE_SORT_MODE_TIME
+
+/** Legal 添加到项目 order modes (批v179) — sheets branch on the constants. */
+const val ADD_TO_PROJECT_SORT_COUNT = "count"
+const val ADD_TO_PROJECT_SORT_MANUAL = "manual"
+const val ADD_TO_PROJECT_SORT_NAME = "name"
+const val ADD_TO_PROJECT_SORT_CREATED = "created"
+val ADD_TO_PROJECT_SORTS = setOf(
+    ADD_TO_PROJECT_SORT_COUNT,
+    ADD_TO_PROJECT_SORT_MANUAL,
+    ADD_TO_PROJECT_SORT_NAME,
+    ADD_TO_PROJECT_SORT_CREATED,
+)
+
+/** Legal 动态 RECENT windows in hours (批v179); 0 = no cutoff ("全部"). */
+val ACTIVITY_WINDOW_HOURS_CHOICES = setOf(24, 48, 72, 120, 168, 0)
+
+/** Legal session-row swipe bindings (批v168): the long-press menu catalog's raw
+ *  ids plus [SESSION_SWIPE_NONE] ("direction off"). The feature layer owns the
+ *  typed enum; this whitelist is the storage-side sanitize source of truth. */
+const val SESSION_SWIPE_NONE = "none"
+val SESSION_SWIPE_ACTIONS = setOf(
+    SESSION_SWIPE_NONE,
+    "board",
+    "copy",
+    "pin",
+    "handoff",
+    "rename",
+    "add_project",
+    "delete",
+)
+
+/** 批v171: the inbox card's bindable swipe actions（对齐长按菜单+派发）. */
+val INBOX_SWIPE_ACTIONS = setOf(
+    "none",
+    "dispatch",
+    "edit",
+    "copy",
+    "append",
+    "insert_board", // 批v193 一挂一定: InboxSwipeAction.INSERT_TO_BOARD — whitelist or sanitize reverts the binding
+    "delete",
+)
+
+/** 批v171: unknown ids coerce to the given default (same contract as
+ *  [sanitizeSessionSwipeAction]). */
+fun sanitizeInboxSwipeAction(raw: String?, default: String): String =
+    raw?.takeIf { it in INBOX_SWIPE_ACTIONS } ?: default
+
+/** Pure read/set-side sanitize: unknown or blank ids fall back to [default]. */
+fun sanitizeSessionSwipeAction(raw: String?, default: String): String =
+    raw?.takeIf { it in SESSION_SWIPE_ACTIONS } ?: default
 
 /** JSON envelope for the read-marks map (DataStore carries one string). */
 @Serializable

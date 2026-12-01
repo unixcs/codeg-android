@@ -6,7 +6,9 @@ import app.codeg.android.core.data.AGG_DEVICE_TIMEOUT_MS
 import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.model.TokenUsageFilter
+import app.codeg.android.core.model.TokenUsageHeatCell
 import app.codeg.android.core.model.TokenUsageReport
+import app.codeg.android.core.model.TokenUsageTotals
 import app.codeg.android.core.model.TokenUsageSyncStatus
 import app.codeg.android.core.network.ApiError
 import app.codeg.android.core.network.displayMessage
@@ -27,22 +29,25 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class UsagePeriod { TODAY, WEEK }
+/** 批v169 对齐 web：今日/近 7 天/近 30 天/近 90 天四档。 */
+enum class UsagePeriod(val backDays: Long) { TODAY(0), WEEK(6), MONTH(29), QUARTER(89) }
+
+/** 用量分布子视角（RankedBarList 的三个数据面）。 */
+enum class UsageBreakdownMode { FOLDER, AGENT, MODEL }
 
 /**
  * Build the report filter for a period. Bucket granularity is always `day`
- * (轻量版只有今日/7 天切换); the range is [local midnight … now) in the
- * device viewer's timezone — the server buckets by the reported offset, the
- * client never converts timestamps itself.
+ * (趋势柱状图按天); the range is [local midnight … now) in the device viewer's
+ * timezone — the server buckets by the reported offset, the client never
+ * converts timestamps itself. 批v169 起 comparePrevious=true：服务端回填
+ * 上一周期 totals，Hero 卡渲染涨跌徽标（previous 全零时 UI 自行隐藏）。
  */
 fun usageFilter(period: UsagePeriod, now: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): TokenUsageFilter {
-    val startDay = when (period) {
-        UsagePeriod.TODAY -> now
-        UsagePeriod.WEEK -> now.minusDays(6)
-    }
+    val startDay = if (period == UsagePeriod.TODAY) now else now.minusDays(period.backDays)
     val start = startDay.atStartOfDay(zone).toInstant().toString()
     val offsetMinutes = zone.rules.getOffset(Instant.now()).totalSeconds / 60
     return TokenUsageFilter(
@@ -50,15 +55,55 @@ fun usageFilter(period: UsagePeriod, now: LocalDate = LocalDate.now(), zone: Zon
         end = null,
         bucket = "day",
         tzOffsetMinutes = offsetMinutes,
-        comparePrevious = false,
+        comparePrevious = true,
     )
 }
 
 /** K/M compact token counts — Locale.ROOT so digits stay ASCII everywhere. */
 fun formatTokenCount(n: Long): String = when {
+    n >= 1_000_000_000_000 -> String.format(java.util.Locale.ROOT, "%.2fT", n / 1_000_000_000_000.0)
+    n >= 1_000_000_000 -> String.format(java.util.Locale.ROOT, "%.2fB", n / 1_000_000_000.0)
     n >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", n / 1_000_000.0)
     n >= 1_000 -> String.format(java.util.Locale.ROOT, "%.1fK", n / 1_000.0)
     else -> n.toString()
+}
+
+/** 缓存命中率 = cache read / total（0 除保护：无用量时 0）。
+ *  口径与 web「缓存读取 1380.3M 95.1%」一致——分母是全部四类 token 之和。 */
+fun cacheHitRate(t: TokenUsageTotals): Float {
+    val total = t.totalTokens
+    if (total <= 0) return 0f
+    return (t.cacheReadTokens.toFloat() / total).coerceIn(0f, 1f)
+}
+
+/** 夜猫子占比：作息热力图里 22:00–05:59 的 token 占比（0–1；无数据 0）。
+ *  语义对齐 web 深夜码农徽标「45% 的 Token 烧在天黑之后」。 */
+fun nightOwlFraction(cells: List<TokenUsageHeatCell>): Float {
+    val total = cells.sumOf { it.totalTokens }
+    if (total <= 0) return 0f
+    val night = cells.filter { it.hour >= 22 || it.hour < 6 }.sumOf { it.totalTokens }
+    return (night.toFloat() / total).coerceIn(0f, 1f)
+}
+
+/** 周期环比：本周期相对上一周期的涨跌比例（1.0 = +100%）。
+ *  previous 缺失或全零返回 null——UI 隐藏徽标而不是渲染 +∞。 */
+fun deltaPercent(current: Long, previous: Long): Float? {
+    if (previous <= 0) return null
+    return (current - previous).toFloat() / previous
+}
+
+/** 「生成时长 100h 24m」紧凑口径。 */
+fun formatDuration(ms: Long): String {
+    val totalMinutes = ms / 60_000
+    val h = totalMinutes / 60
+    val m = totalMinutes % 60
+    return if (h > 0) "${h}h ${m}m" else "${m}m"
+}
+
+/** 作息峰值时段（token 最高的 hour，24 小时制整数；空数据或脏 hour 值 null）。 */
+fun peakHour(cells: List<TokenUsageHeatCell>): Int? {
+    val best = cells.maxByOrNull { it.totalTokens } ?: return null
+    return if (best.totalTokens <= 0 || best.hour !in 0..23) null else best.hour
 }
 
 /**
@@ -90,6 +135,9 @@ class TokenUsageViewModel @Inject constructor(
     data class UiState(
         val devices: List<DeviceUsage> = emptyList(),
         val period: UsagePeriod = UsagePeriod.TODAY,
+        // 批v169: 用量分布的子视角，全局一份（所有设备卡同一视角，避免
+        // 每卡各记一个的错位感）。
+        val breakdownMode: UsageBreakdownMode = UsageBreakdownMode.FOLDER,
         val lastRefreshed: Instant? = null,
         val hasLoaded: Boolean = false,
         val syncing: Boolean = false,
@@ -114,8 +162,22 @@ class TokenUsageViewModel @Inject constructor(
 
     fun setPeriod(period: UsagePeriod) {
         if (_ui.value.period == period) return
-        _ui.update { it.copy(period = period, lastRefreshed = null) }
+        // R3 墨菲：切周期必须清旧 report——否则网络往返期间旧周期的数字顶着
+        // 新周期标签显示且无「更新中」提示。同周期刷新失败不蒸发数据的保护
+        // 不受影响（那条路 period 没变）。
+        _ui.update {
+            it.copy(
+                period = period,
+                lastRefreshed = null,
+                devices = it.devices.map { d -> d.copy(report = null) },
+            )
+        }
         refresh()
+    }
+
+    /** 纯本地视角切换——数据本来就三面全回，不触发网络刷新。 */
+    fun setBreakdownMode(mode: UsageBreakdownMode) {
+        _ui.update { it.copy(breakdownMode = mode) }
     }
 
     fun clearActionNote() { _ui.update { it.copy(actionNote = null, actionError = null) } }
@@ -190,6 +252,13 @@ class TokenUsageViewModel @Inject constructor(
                 repository.tasksAll,
             ) { tick, selectedId, allMode -> Triple(tick, selectedId, allMode) }
                 .distinctUntilChanged()
+                .retryWhen { _, attempt ->
+                        // 批v165 R1 (P0): a DataStore read failure upstream must resubscribe — a
+                        // bare collector dying here is the v130 crash class (process kill from a
+                        // screen entry) AND "deaf for life" if it never re-arms.
+                        kotlinx.coroutines.delay(if (attempt < 3) 1_000 else 5_000)
+                        true
+                }
                 .collectLatest {
                     // Any distinct emission (entry / refresh / sync / scope
                     // switch) is a full re-slice; collectLatest cancels the
@@ -349,6 +418,9 @@ class TokenUsageViewModel @Inject constructor(
     }
 
     companion object {
-        private const val SYNC_TIMEOUT_MS = 120_000L
+        // 批v165 R1 (P2): 130s — a hair ABOVE the server's 120s sync budget so the
+// client never times out first and turns a slow-but-successful sync into a
+// phantom failure.
+private const val SYNC_TIMEOUT_MS = 130_000L
     }
 }

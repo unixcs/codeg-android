@@ -8,6 +8,7 @@ import app.codeg.android.core.data.AGG_DEVICE_TIMEOUT_MS
 import app.codeg.android.core.data.DispatchTargetLoader
 import app.codeg.android.core.data.DispatchTargets
 import app.codeg.android.core.data.DeviceLoadStatus
+import app.codeg.android.core.data.GlobalEventWatcher
 import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.model.AgentType
 import app.codeg.android.core.network.ApiError
@@ -28,8 +29,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,6 +52,8 @@ import javax.inject.Inject
 class AutomationViewModel @Inject constructor(
     private val repository: ServerRepository,
     private val targetLoader: DispatchTargetLoader,
+    /** 批v173 C1: process-wide push layer — automation://changed ticks the poll. */
+    private val globalEvents: GlobalEventWatcher,
     @ApplicationContext appContext: Context,
 ) : ViewModel() {
 
@@ -133,6 +140,10 @@ class AutomationViewModel @Inject constructor(
     private var generation = 0
     private var lastSeenTick = -1
 
+    /** 批v173 C1 审查R1: the board re-entry edge — must survive across
+     *  collectLatest restarts to be detectable (the TaskHubViewModel pattern). */
+    private var lastActive = false
+
     /** Live visible profiles for the editor's device chips — the loader
      *  deliberately leaves targets.profiles empty (a dead device must never
      *  blank the chips); same resubscribe loop as the dispatch hosts. */
@@ -140,6 +151,13 @@ class AutomationViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { pollLoop() }
+        // 批v173 C1: a pushed automation://changed ticks the existing 60s-poll
+        // arbitration (same shape as the task hub) — payload carries only ids,
+        // so the refetch IS the reaction. Poll stays as the floor.
+        globalEvents.events
+            .filter { it.channel == GlobalEventWatcher.CHANNEL_AUTOMATION }
+            .onEach { refresh() }
+            .launchIn(viewModelScope)
         viewModelScope.launch {
             while (currentCoroutineContext().isActive) {
                 try {
@@ -173,14 +191,25 @@ class AutomationViewModel @Inject constructor(
                 repository.selectedId,
                 repository.tasksAll,
             ) { tick, active, fg, _, _ -> PollInputs(tick, active, fg) }
+                .retryWhen { _, attempt ->
+                        // 批v165 R1 (P0): a DataStore read failure upstream must resubscribe — a
+                        // bare collector dying here is the v130 crash class (process kill from a
+                        // screen entry) AND "deaf for life" if it never re-arms.
+                        kotlinx.coroutines.delay(if (attempt < 3) 1_000 else 5_000)
+                        true
+                }
                 .collectLatest { input ->
-                    if (input.tick > 0 && input.tick != lastSeenTick) {
-                        lastSeenTick = input.tick
-                        fetchAll()
-                    }
+                    // 批v173 C1 审查R1: tick 分支与 task hub 同形——push 落在
+                    // 隐藏/后台时只记账不拉取（每 run 约 2-3 发帧，无闸会每帧
+                    // 白拉一轮全设备）。重进屏幕由 entered 边立即补一轮，不用
+                    // 等下一个 60s beat。
+                    val tickNew = input.tick > 0 && input.tick != lastSeenTick
+                    if (tickNew) lastSeenTick = input.tick
+                    val entered = input.active && !lastActive
+                    lastActive = input.active
                     // 初始拉取并入 active 分支：段不可见时不白拉全设备。
                     if (input.active && input.fg) {
-                        if (input.tick == 0) fetchAll()
+                        if (input.tick == 0 || tickNew || entered) fetchAll()
                         while (currentCoroutineContext().isActive) {
                             delay(POLL_INTERVAL_MS)
                             fetchAll()

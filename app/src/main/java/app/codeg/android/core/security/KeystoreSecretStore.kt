@@ -33,19 +33,29 @@ class KeystoreSecretStore @Inject constructor(
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val blob = iv + ciphertext
-        prefs.edit().putString(key, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
+        // 批v200 (R7 🟡): commit() not apply() — a token is the profile's only
+        // credential; an async apply that silently fails (process death, disk
+        // pressure) leaves the editor reporting success while the token never
+        // landed, and the next client() build reports a MISSING token.
+        val ok = prefs.edit().putString(key, Base64.encodeToString(blob, Base64.NO_WRAP)).commit()
+        if (!ok) android.util.Log.w(TAG, "secret put failed to persist: $key")
     }
 
     override fun get(key: String): String? {
         val encoded = prefs.getString(key, null) ?: return null
-        return runCatching {
+        val result = runCatching {
             val blob = Base64.decode(encoded, Base64.NO_WRAP)
             val iv = blob.copyOfRange(0, GCM_IV_LENGTH)
             val ciphertext = blob.copyOfRange(GCM_IV_LENGTH, blob.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        }.getOrNull()
+        }
+        // 批v200 (R7 🟡): null used to mean both "no token saved" and "saved but
+        // undecryptable" (vendor key invalidation, corrupted blob) — the two
+        // need opposite remedies (re-enter the token vs re-add the device).
+        if (result.isFailure) android.util.Log.w(TAG, "secret decrypt failed for $key: ${result.exceptionOrNull()?.message}")
+        return result.getOrNull()
     }
 
     override fun remove(key: String) {
@@ -71,6 +81,8 @@ class KeystoreSecretStore @Inject constructor(
     }
 
     private companion object {
+        /** 批v200 (R7 🟡): put/get now log failures — named tag for the filter. */
+        const val TAG = "KeystoreSecretStore"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "codeg_secret_key"
         const val PREFS_NAME = "codeg_secrets"

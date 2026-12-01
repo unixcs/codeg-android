@@ -1,6 +1,7 @@
 package app.codeg.android.core.datastore
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -54,7 +55,7 @@ class IdeaStore @Inject constructor(
 
     suspend fun upsert(idea: IdeaEntry) {
         dataStore.edit { prefs ->
-            val list = decode(prefs[KEY]).filterNot { it.id == idea.id } + idea
+            val list = decodeForWrite(prefs).filterNot { it.id == idea.id } + idea
             prefs[KEY] = json.encodeToString(ListSerializer(IdeaEntry.serializer()), list)
         }
     }
@@ -63,7 +64,7 @@ class IdeaStore @Inject constructor(
         dataStore.edit { prefs ->
             prefs[KEY] = json.encodeToString(
                 ListSerializer(IdeaEntry.serializer()),
-                decode(prefs[KEY]).filterNot { it.id == id },
+                decodeForWrite(prefs).filterNot { it.id == id },
             )
         }
     }
@@ -75,7 +76,7 @@ class IdeaStore @Inject constructor(
         dataStore.edit { prefs ->
             prefs[KEY] = json.encodeToString(
                 ListSerializer(IdeaEntry.serializer()),
-                decode(prefs[KEY]).filterNot { it.id in ids },
+                decodeForWrite(prefs).filterNot { it.id in ids },
             )
         }
     }
@@ -84,8 +85,26 @@ class IdeaStore @Inject constructor(
         raw?.let { runCatching { json.decodeFromString(ListSerializer(IdeaEntry.serializer()), it) }.getOrNull() }
             ?: emptyList()
 
+    /** 批v200 (R4 F2 twin): decode for WRITE paths — a present-but-undecodable
+     *  blob (partial write, storage damage) used to decode as an empty list and
+     *  then be silently overwritten by the edit, wiping EVERY saved idea in one
+     *  corrupt write. Quarantine the raw string verbatim (first corruption
+     *  wins) and continue with an empty list; reads stay lenient. */
+    private fun decodeForWrite(prefs: MutablePreferences): List<IdeaEntry> {
+        val raw = prefs[KEY] ?: return emptyList()
+        return runCatching { json.decodeFromString(ListSerializer(IdeaEntry.serializer()), raw) }.getOrElse {
+            if (prefs[QUARANTINE] == null) {
+                android.util.Log.w(TAG, "idea_inbox undecodable (${it.message}); quarantined")
+                prefs[QUARANTINE] = raw
+            }
+            emptyList()
+        }
+    }
+
     companion object {
+        private val TAG = "IdeaStore"
         private val KEY = stringPreferencesKey("idea_inbox")
+        private val QUARANTINE = stringPreferencesKey("idea_inbox_quarantine")
     }
 }
 
@@ -136,6 +155,12 @@ data class DispatchRef(
      *  Persisted on the ledger (not just the request) so a create resolved by
      *  the UNKNOWN probe lands on the board exactly like a direct success. */
     val addToBoard: Boolean = false,
+    /** 批v166: the pinned permission mode + config picks (model / reasoning
+     *  effort) the request carried. Without them a re-dispatch silently
+     *  reverted the task (or session) to the agent default model. Defaults
+     *  keep pre-field ledger rows decoding unchanged. */
+    val modeId: String? = null,
+    val configValues: Map<String, String> = emptyMap(),
 )
 
 @Singleton
@@ -151,7 +176,7 @@ class DispatchStore @Inject constructor(
 
     suspend fun put(ref: DispatchRef) {
         dataStore.edit { prefs ->
-            val list = (decode(prefs[KEY]).filterNot { it.requestId == ref.requestId } + ref)
+            val list = (decodeForWrite(prefs).filterNot { it.requestId == ref.requestId } + ref)
                 // Cap the ledger, but only by evicting CONFIRMED history — an
                 // UNKNOWN ref is the sole trace of a possibly-created task and
                 // must never be silently dropped.
@@ -172,7 +197,7 @@ class DispatchStore @Inject constructor(
         dataStore.edit { prefs ->
             prefs[KEY] = json.encodeToString(
                 ListSerializer(DispatchRef.serializer()),
-                decode(prefs[KEY]).filterNot { it.requestId == requestId },
+                decodeForWrite(prefs).filterNot { it.requestId == requestId },
             )
         }
     }
@@ -181,8 +206,24 @@ class DispatchStore @Inject constructor(
         raw?.let { runCatching { json.decodeFromString(ListSerializer(DispatchRef.serializer()), it) }.getOrNull() }
             ?: emptyList()
 
+    /** 批v200 (R4 F2 twin): quarantine-on-corrupt for the anti-double-create
+     *  ledger — an UNKNOWN ref is the sole trace of a possibly-created task,
+     *  so a silent wipe is strictly worse than for ordinary prefs. */
+    private fun decodeForWrite(prefs: MutablePreferences): List<DispatchRef> {
+        val raw = prefs[KEY] ?: return emptyList()
+        return runCatching { json.decodeFromString(ListSerializer(DispatchRef.serializer()), raw) }.getOrElse {
+            if (prefs[QUARANTINE] == null) {
+                android.util.Log.w(TAG, "dispatch_refs undecodable (${it.message}); quarantined")
+                prefs[QUARANTINE] = raw
+            }
+            emptyList()
+        }
+    }
+
     companion object {
+        private val TAG = "DispatchStore"
         private val KEY = stringPreferencesKey("dispatch_refs")
+        private val QUARANTINE = stringPreferencesKey("dispatch_refs_quarantine")
         private const val MAX_REFS = 50
     }
 }

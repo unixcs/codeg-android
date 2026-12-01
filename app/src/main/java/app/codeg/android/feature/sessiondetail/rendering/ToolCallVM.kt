@@ -90,7 +90,11 @@ data class ToolCallVM(
 
 /** One ordered piece of a rendered assistant turn (static subset; live variants added in M4). */
 sealed interface RenderPart {
-    data class Text(val text: String) : RenderPart
+    /** [parserKey] — the live path threads the text SEGMENT's own stable id here so
+     *  [LiveBlockParser]'s incremental cache survives a mid-turn tool insertion
+     *  (a part-index key would shift and force a full re-parse of every later
+     *  text segment; 批v200 R5 🟡). Persisted parsing stays null → node-id key. */
+    data class Text(val text: String, val parserKey: String? = null) : RenderPart
     data class Reasoning(val text: String) : RenderPart
     data class Tool(val vm: ToolCallVM) : RenderPart
     data class ToolGroup(val items: List<ToolCallVM>, val streaming: Boolean) : RenderPart

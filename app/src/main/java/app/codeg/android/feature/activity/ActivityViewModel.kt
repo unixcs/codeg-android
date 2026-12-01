@@ -10,6 +10,7 @@ import app.codeg.android.core.data.DeviceLoadStatus
 import app.codeg.android.core.data.AGG_DEVICE_TIMEOUT_MS
 import app.codeg.android.core.data.AGG_SKELETON_DELAY_MS
 import app.codeg.android.core.data.FOLDER_LOOKUP_TIMEOUT_MS
+import app.codeg.android.core.data.GlobalEventWatcher
 import app.codeg.android.core.data.LIVE_PROBE_TIMEOUT_MS
 import app.codeg.android.core.data.RUNNING_STATUS_MAX_AGE
 import app.codeg.android.core.data.SINGLE_DEVICE_TIMEOUT_MS
@@ -21,6 +22,10 @@ import app.codeg.android.core.data.participating
 import app.codeg.android.core.data.retrying
 import app.codeg.android.core.data.retryableIds
 import app.codeg.android.core.data.ServerRepository
+import app.codeg.android.core.datastore.ACTIVITY_FILTER_PREFS_DEFAULT
+import app.codeg.android.core.datastore.ActivityFilterPrefs
+import app.codeg.android.core.datastore.ADD_TO_PROJECT_PREFS_DEFAULT
+import app.codeg.android.core.datastore.AddToProjectPrefs
 import app.codeg.android.core.datastore.AggregateProjectFilterStore
 import app.codeg.android.core.datastore.AppSettingsStore
 import app.codeg.android.core.datastore.ServerProfile
@@ -47,9 +52,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -77,11 +85,15 @@ import javax.inject.Inject
 @HiltViewModel
 class ActivityViewModel @Inject constructor(
     private val repository: ServerRepository,
-    settingsStore: AppSettingsStore,
+    // 批v179: private val — the batch-delete/filter setters below reference this
+    // store from member functions (a bare constructor param is initializer-only).
+    private val settingsStore: AppSettingsStore,
     private val projectRepo: SessionProjectRepository,
     private val aggregateProjectFilter: AggregateProjectFilterStore,
     /** Floating-ball session cycling (batch v132) — the aggregate list registers here. */
     val focusHub: SessionFocusHub,
+    /** 批v173 C1: process-wide push layer — conversation://changed pings the feed. */
+    private val globalEvents: GlobalEventWatcher,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -90,6 +102,14 @@ class ActivityViewModel @Inject constructor(
 
     /** App foreground signal (batch v130) — gates the 25s poll while backgrounded. */
     private val foreground = (appContext as app.codeg.android.CodegApplication).appForeground
+
+    /** 批v165 R4: tab-visibility gate. Bottom-bar navigation keeps this VM alive
+     *  (saveState/restoreState), so a single visit armed the 25s all-device
+     *  fan-out for the rest of the foreground session — the exact leak TaskHub
+     *  and Automation already closed with this same shape. Activity was the
+     *  last holdout. */
+    private val _active = MutableStateFlow(false)
+    fun setActive(active: Boolean) { _active.value = active }
 
     /**
      * The Running / Last-24h sections the feed renders, sorted and with the folder tag
@@ -129,7 +149,10 @@ class ActivityViewModel @Inject constructor(
             },
             aggregateProjectFilter.hiddenProjects,
             projectRepo.memberProjects,
-        ) { input, hiddenProjects, memberProjects ->
+            // 批v179: the RECENT window + 未读-only filter, settings-driven.
+            settingsStore.settings.map { it.activityWindowHours }.distinctUntilChanged(),
+            settingsStore.settings.map { it.activityUnreadOnly }.distinctUntilChanged(),
+        ) { input, hiddenProjects, memberProjects, windowHours, unreadOnly ->
             buildActivitySections(
                 narrowActivityRows(
                     conversations = input.conversations,
@@ -140,6 +163,8 @@ class ActivityViewModel @Inject constructor(
                     memberProjects = memberProjects,
                 ),
                 input.readMarks,
+                windowHours,
+                unreadOnly,
             )
         }
         .distinctUntilChanged()
@@ -165,6 +190,13 @@ class ActivityViewModel @Inject constructor(
     private val folderCache = HashMap<String, Map<Int, String>>()
 
     init {
+        // 批v173 C1: a pushed conversation://changed bumps the repository's
+        // activity tick — the VM's existing combine+tick arbitration does the
+        // rest (dedupe, mode resets, active/foreground gating all unchanged).
+        globalEvents.events
+            .filter { it.channel == GlobalEventWatcher.CHANNEL_CONVERSATION }
+            .onEach { repository.requestActivityRefresh() }
+            .launchIn(viewModelScope)
         viewModelScope.launch {
             combine(
                 repository.selectedProfile,
@@ -261,6 +293,7 @@ class ActivityViewModel @Inject constructor(
             while (true) {
                 // Foreground gate (batch v130): on resume the loop resumes and fetches
                 // immediately, which is the post-background refetch.
+                if (!_active.value) _active.first { it }
                 if (!foreground.value) foreground.first { it }
                 val manual = manualOnce
                 manualOnce = false
@@ -356,6 +389,67 @@ class ActivityViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 批v179 batch delete (multi-select). Same contract as [delete] per row: the
+     * whole selection leaves the feed optimistically, each conversation is then
+     * deleted on its OWNING device (ids are server-local, so rows group by
+     * [ActivityRow.serverId] — the server exposes no batch endpoint, this is one
+     * WS call per row), and only the failed rows are restored. Any failure
+     * surfaces once, after the loop; the succeeded rows stay deleted.
+     */
+    fun deleteAll(rows: Collection<ActivityRow>) {
+        if (rows.isEmpty()) return
+        viewModelScope.launch(Dispatchers.Main) {
+            val profiles = try {
+                repository.profiles.first().orEmpty()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val doomedKeys = rows.map { it.refKey }.toSet()
+            _ui.update { state ->
+                state.copy(conversations = state.conversations.filterNot { it.refKey in doomedKeys })
+            }
+            var lastError: String? = null
+            val failed = mutableListOf<ActivityRow>()
+            rows.groupBy { it.serverId }.forEach { (serverId, group) ->
+                val client = profiles.firstOrNull { it.id == serverId }?.let { repository.client(it) }
+                if (client == null) {
+                    failed += group
+                    // Same feedback as single-row [delete]: without it the rows
+                    // just reappear with no hint why.
+                    lastError = appContext.getString(R.string.sessions_missing_token)
+                    return@forEach
+                }
+                group.forEach { row ->
+                    try {
+                        client.deleteConversation(row.conversation.id)
+                        projectRepo.removeRef(serverId, row.conversation.id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed += row
+                        lastError = e.displayMessage()
+                    }
+                }
+            }
+            if (failed.isNotEmpty()) {
+                _ui.update { state ->
+                    // Restore only rows still missing (a poll may have re-fetched
+                    // some meanwhile), mirroring [delete]'s targeted re-insert.
+                    val missing = failed.filterNot { r ->
+                        state.conversations.any {
+                            it.serverId == r.serverId && it.conversation.id == r.conversation.id
+                        }
+                    }
+                    state.copy(conversations = state.conversations + missing, error = lastError)
+                }
+            }
+            restartPoll(manual = true)
+        }
+    }
+
     /** Rename from the activity feed (batch v133). Awaits the owning device, patches
      *  the row in place, then restarts the poll so the sections re-sort by the new
      *  ordering data — rename has no optimistic local state to revert. */
@@ -402,6 +496,38 @@ class ActivityViewModel @Inject constructor(
     val projectMembers = projectRepo.members
     val activeProjectId = projectRepo.activeProjectId
 
+    // 批v179: the 添加到项目 sheet's grid/order prefs, narrowed from the settings
+    // store so the stateless sheet renders and persists through this VM.
+    val addToProjectPrefs: StateFlow<app.codeg.android.core.datastore.AddToProjectPrefs> =
+        settingsStore.settings
+            .map { app.codeg.android.core.datastore.AddToProjectPrefs(it.addToProjectColumns, it.addToProjectSort) }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, app.codeg.android.core.datastore.ADD_TO_PROJECT_PREFS_DEFAULT)
+
+    fun setAddToProjectColumns(columns: Int) {
+        viewModelScope.launch { settingsStore.setAddToProjectColumns(columns) }
+    }
+
+    fun setAddToProjectSort(sort: String) {
+        viewModelScope.launch { settingsStore.setAddToProjectSort(sort) }
+    }
+
+    // 批v179: the RECENT group's window + 未读-only filter, narrowed for the
+    // header button/long-press filter card (label + switches read from here).
+    val activityFilterPrefs: StateFlow<ActivityFilterPrefs> =
+        settingsStore.settings
+            .map { ActivityFilterPrefs(it.activityWindowHours, it.activityUnreadOnly) }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, ACTIVITY_FILTER_PREFS_DEFAULT)
+
+    fun setActivityWindowHours(hours: Int) {
+        viewModelScope.launch { settingsStore.setActivityWindowHours(hours) }
+    }
+
+    fun setActivityUnreadOnly(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setActivityUnreadOnly(enabled) }
+    }
+
     fun toggleProjectMembership(projectId: String, ref: SessionRef, member: Boolean) {
         viewModelScope.launch {
             try {
@@ -442,11 +568,20 @@ class ActivityViewModel @Inject constructor(
         // a permission. Null (probe failed) keeps the old status-only behavior —
         // never hide a session that may really be running.
         // 批v155 bugfix: the status-only fallback is now age-bounded
-        // ([RUNNING_STATUS_MAX_AGE]). A running turn streams messages, so its
-        // updated_at advances; a frozen row is a turn that died mid-flight (server
-        // powered off — no terminal status write) and must not re-enter 运行中
-        // every time one probe round flakes. When the probe answers, it wins
-        // unchanged — the age bound only guards the degraded round.
+        // ([RUNNING_STATUS_MAX_AGE]). A frozen row is a turn that died mid-flight
+        // (server powered off — no terminal status write) and must not re-enter
+        // 运行中 every time one probe round flakes. When the probe answers, it
+        // wins unchanged — the age bound only guards the degraded round.
+        // 批v165 correction + blind-spot fix: updated_at does NOT advance per
+        // message (server bumps it at prompt-claim and status transitions only —
+        // there is no per-message write), so the age bound is a coarse guard, not
+        // a liveness signal. And an ANSWERING probe still hides delegation
+        // children by design while they work (pet.rs): an in_progress `delegate`
+        // row the probe doesn't list is a working sub-session, not a corpse —
+        // without the clause the 正在运行 section drops it every round. The trade:
+        // a delegate row stranded mid-turn by an unclean server death also shows
+        // until the user completes/cancels it (the desktop sidebar spins the same
+        // way; no server-side reconciliation exists).
         val liveIds = withTimeoutOrNull(LIVE_PROBE_TIMEOUT_MS) { c.liveConversationIds() }
         val fallbackCutoff = Instant.now().minus(RUNNING_STATUS_MAX_AGE)
         return conversations.map { conv ->
@@ -455,9 +590,12 @@ class ActivityViewModel @Inject constructor(
                 serverId = server.id,
                 serverName = server.name,
                 folderName = folders[conv.folderId],
-                live = conv.status.isLive && when (liveIds) {
-                    null -> conv.updatedAt.isAfter(fallbackCutoff)
-                    else -> conv.id in liveIds
+                live = conv.status.isLive && when {
+                    liveIds == null ->
+                        conv.updatedAt.isAfter(fallbackCutoff) || conv.kind == "delegate"
+                    conv.id in liveIds -> true
+                    conv.kind == "delegate" -> true
+                    else -> false
                 },
             )
         }
@@ -791,20 +929,27 @@ internal fun narrowActivityRows(
 }
 
 /**
- * Split the conversation list into the Running (live, newest-first) and Last-24h
- * (non-live, updated within 24h, newest-first) sections, dropping an empty one. Pure;
- * the view model runs it on [Dispatchers.Default]. Rows carry their resolved folder
- * and server labels so nothing needs a map lookup at compose time. [readMarks] keys
- * are `"<serverId>:<conversationId>"` → last opened-at (epochMilli, device-local).
+ * Split the conversation list into the Running (live, newest-first) and Recent
+ * (non-live, updated within [windowHours], newest-first) sections, dropping an
+ * empty one. Pure; the view model runs it on [Dispatchers.Default]. 批v179: the
+ * window is settings-driven (24h/48h/3d/5d/7d/0=all) and [unreadOnly] keeps only
+ * rows whose finished state is unread (the blue dot) — applied after the unread
+ * computation, so it never hides live rows (they aren't in RECENT anyway).
+ * [readMarks] keys are `"<serverId>:<conversationId>"` → last opened-at
+ * (epochMilli, device-local).
  */
 fun buildActivitySections(
     conversations: List<ActivityRow>,
     readMarks: Map<String, Long> = emptyMap(),
+    windowHours: Int = 24,
+    unreadOnly: Boolean = false,
 ): List<ActivitySection> {
     val running = conversations.filter { it.live }
         .sortedByDescending { it.conversation.updatedAt }
-    val cutoff = Instant.now().minus(Duration.ofHours(24))
-    val recent = conversations.filter { !it.live && it.conversation.updatedAt.isAfter(cutoff) }
+    // 0 = 全部: no cutoff — the feed already caps at 200 conversations per device.
+    val cutoff = if (windowHours > 0) Instant.now().minus(Duration.ofHours(windowHours.toLong())) else null
+    val recent = conversations
+        .filter { !it.live && (cutoff == null || it.conversation.updatedAt.isAfter(cutoff)) }
         .sortedByDescending { it.conversation.updatedAt }
         .map { row ->
             val mark = readMarks["${row.serverId}:${row.conversation.id}"]
@@ -816,6 +961,7 @@ fun buildActivitySections(
                 ),
             )
         }
+        .let { if (unreadOnly) it.filter { row -> row.unread } else it }
 
     val out = ArrayList<ActivitySection>(2)
     if (running.isNotEmpty()) out += ActivitySection("running", ActivityKind.RUNNING, running)

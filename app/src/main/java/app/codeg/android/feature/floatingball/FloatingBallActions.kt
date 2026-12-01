@@ -36,13 +36,23 @@ object FloatingBallCatalog {
         "quickSearch" to R.string.ball_action_quick_search,
         // 批v151: the global new-session sheet (device → folder, then jump).
         "quickNewSession" to R.string.ball_action_quick_new_session,
+        // 批v172 D7: the quick-save-to-markdown sheet, bindable like the other
+        // quick-center actions (gestures only — panel cards stay the hard-coded
+        // four; no default binding per the v150 growth policy).
+        "quickSave" to R.string.ball_action_quick_save,
         "tabChats" to R.string.ball_action_tab_chats,
         "tabFolders" to R.string.ball_action_tab_folders,
+        // 批v180-B: the devices overview joins the ball catalog — same surface as
+        // tabFolders. No default binding (v150 growth policy).
+        "devicesOverview" to R.string.ball_action_devices_overview,
         "tabActivity" to R.string.ball_action_tab_activity,
         "tabSearch" to R.string.ball_action_tab_search,
         "tabSettings" to R.string.ball_action_tab_settings,
         "tabInbox" to R.string.ball_action_tab_inbox,
         "tabTasks" to R.string.ball_action_tab_tasks,
+        // 批v180-E: board overview + automations pane as bindable gestures.
+        "tasksOverview" to R.string.ball_action_tasks_overview,
+        "taskAutomations" to R.string.ball_action_task_automations,
         "toggleThemeMode" to R.string.ball_action_toggle_theme,
         "nextAccent" to R.string.ball_action_next_accent,
         "fontScaleUp" to R.string.ball_action_font_up,
@@ -63,6 +73,10 @@ object FloatingBallCatalog {
         "toggleAllDevices" to R.string.ball_action_toggle_all,
         "refreshActivity" to R.string.ball_action_refresh_activity,
         "ballSettings" to R.string.ball_action_ball_settings,
+        // 批v171: cycle the session-row swipe bindings without visiting settings —
+        // left/right each walk SessionSwipeAction.RING (含 none) one step.
+        "cycleSwipeLeft" to R.string.ball_action_cycle_swipe_left,
+        "cycleSwipeRight" to R.string.ball_action_cycle_swipe_right,
     )
 
     val ACTION_IDS = ACTIONS.map { it.first }.toSet()

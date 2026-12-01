@@ -1,5 +1,6 @@
 package app.codeg.android.feature.projects
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,20 +11,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -34,8 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,10 +53,10 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.codeg.android.R
+import app.codeg.android.core.datastore.CommonDirsDefaults
+import app.codeg.android.core.datastore.ServerCommonDir
 import app.codeg.android.core.designsystem.component.CodegSegmented
-import app.codeg.android.core.designsystem.component.CountBadge
 import app.codeg.android.core.designsystem.component.InlineError
-import app.codeg.android.core.designsystem.component.LivePulse
 import app.codeg.android.core.designsystem.component.LoadingView
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.designsystem.theme.colorFromHex
@@ -61,13 +71,30 @@ private enum class ProjectTab(val labelRes: Int) {
 @Composable
 fun ProjectDetailScreen(
     onBack: () -> Unit,
+    // 批v176 jump menu: navigate to a registered project (folderId>0) or an
+    // ephemeral absolute path (folderId=-1), optionally pinned to a device.
+    onJump: (folderId: Int, path: String?, serverId: String?) -> Unit = { _, _, _ -> },
+    onManageDirs: () -> Unit = {},
     viewModel: ProjectDetailViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val commonDirs by viewModel.commonDirs.collectAsStateWithLifecycle()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    // 批v183-C: the Files tab's sort mode — one pref shared by both file surfaces.
+    val fileSortMode by viewModel.fileSortMode.collectAsStateWithLifecycle()
+    val fileSortDesc by viewModel.fileSortDesc.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
     var tab by remember { mutableStateOf(ProjectTab.FILES) }
     var showBranchPicker by remember { mutableStateOf(false) }
     var showCommit by remember { mutableStateOf(false) }
+    var showBrowser by remember { mutableStateOf(false) }
+    // Menu state lives here (not in the toolbar) so a device-switch landing page
+    // can auto-open the jump menu once its data is in.
+    var menuOpen by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (viewModel.autoOpenMenu) menuOpen = true
+    }
 
     if (showBranchPicker) BranchPickerSheet(viewModel, onDismiss = { showBranchPicker = false })
 
@@ -93,48 +120,163 @@ fun ProjectDetailScreen(
     // item-keyed sheet — otherwise a retry would reuse the prior prompt's state.
     ui.credentialPrompt?.let { prompt -> key(prompt.id) { GitCredentialSheet(viewModel, prompt) } }
 
+    val serverId = ui.profile?.id
+    val homeLabel = stringResource(R.string.jump_default_home)
+    // Built-in targets shown until the user pins custom dirs in settings.
+    val defaultDirs = remember(ui.home, homeLabel) {
+        listOfNotNull(ui.home?.let { ServerCommonDir(homeLabel, it) }) + listOf(
+            ServerCommonDir(CommonDirsDefaults.MNT, CommonDirsDefaults.MNT),
+            ServerCommonDir(CommonDirsDefaults.PROJECTS, CommonDirsDefaults.PROJECTS),
+        )
+    }
+    val effectiveDirs = commonDirs.ifEmpty { defaultDirs }
+
+    // Full-tree browser from the ⋯ menu — opens on the current location and
+    // lands the pick as an ephemeral browse (never registers a folder).
+    ui.client?.takeIf { showBrowser }?.let { c ->
+        DirectoryBrowserSheet(
+            title = stringResource(R.string.common_dirs_browse_title),
+            confirmLabel = stringResource(R.string.common_dirs_browse_confirm),
+            loadHome = { c.getHomeDirectory() },
+            loadDirs = { path -> c.listDirectoryEntries(path) },
+            onSelect = { path ->
+                showBrowser = false
+                onJump(-1, path, serverId)
+            },
+            onDismiss = { showBrowser = false },
+            showRoot = true,
+            initialPath = ui.folder?.path ?: ui.browsePath,
+        )
+    }
+
     Scaffold(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = { Text(ui.folder?.name ?: stringResource(R.string.tab_folders), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = colors.textPrimary)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = colors.textPrimary),
-            )
-        },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             val folder = ui.folder
             when {
-                ui.loading && folder == null ->
+                ui.loading && folder == null && ui.browsePath == null ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingView(stringResource(R.string.common_loading)) }
-                folder == null ->
+                folder == null && ui.browsePath == null ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        InlineError(Icons.Rounded.FolderOpen, stringResource(R.string.projects_load_failed), ui.error ?: "Folder not found", viewModel::load)
+                        InlineError(Icons.Rounded.FolderOpen, stringResource(R.string.projects_load_failed), ui.error ?: stringResource(R.string.projects_folder_not_found), viewModel::load)
                     }
                 else -> Column(Modifier.fillMaxSize()) {
-                    Header(
-                        name = folder.name,
-                        path = folder.path,
-                        color = colorFromHex(folder.color) ?: colors.accent,
-                        branch = ui.branch,
-                        running = ui.runningCount,
-                        sessions = ui.sessionCount,
+                    // 批v176: the old TopAppBar (64dp) + Header (79dp) stacked ate a
+                    // third of the viewport before the first file row. One 48dp bar
+                    // carries everything the user actually needs here; the path lives
+                    // in the Files tab's dir row + the ⋯ menu's copy action. Ephemeral
+                    // browse mode (folder==null) shows only Files — git tabs make no
+                    // sense for an unregistered path — so no tabs row at all.
+                    val ephemeral = folder == null && ui.browsePath != null
+                    CompactToolbar(
+                        name = folder?.name ?: ui.browsePath?.substringAfterLast('/').orEmpty(),
+                        color = folder?.let { colorFromHex(it.color) } ?: colors.accent,
+                        branch = if (ephemeral) null else ui.branch,
+                        onBack = onBack,
                         onBranchClick = { showBranchPicker = true },
-                    )
-                    SegmentedTabs(tab) { tab = it }
+                        menuOpen = menuOpen,
+                        onMenuClick = { menuOpen = true },
+                        onMenuDismiss = { menuOpen = false },
+                    ) { onClose ->
+                        val clip = LocalClipboardManager.current
+                        val context = LocalContext.current
+                        val copiedMsg = stringResource(R.string.folders_action_copy_path)
+                        if (folder != null) {
+                            MenuHeader(stringResource(R.string.jump_section_project))
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.jump_root)) },
+                                leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                                onClick = { onJump(folder.id, null, serverId); onClose() },
+                            )
+                        } else {
+                            MenuHeader(stringResource(R.string.jump_section_device_projects))
+                            ui.folders.forEach { fd ->
+                                DropdownMenuItem(
+                                    text = { Text(fd.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                                    onClick = { onJump(fd.id, null, serverId); onClose() },
+                                )
+                            }
+                        }
+                        MenuHeader(stringResource(R.string.jump_section_common))
+                        effectiveDirs.forEach { dir ->
+                            DropdownMenuItem(
+                                text = { Text(dir.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                                onClick = { onJump(-1, dir.path, serverId); onClose() },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.jump_browse)) },
+                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                            onClick = {
+                                showBrowser = true
+                                onClose()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.folders_action_copy_path)) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                clip.setText(AnnotatedString(folder?.path ?: ui.browsePath.orEmpty()))
+                                onClose()
+                                Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.jump_manage_dirs)) },
+                            leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            onClick = {
+                                onManageDirs()
+                                onClose()
+                            },
+                        )
+                        // Device switch: page-local navigation context — the global
+                        // selection stays untouched. Lands on the device's home with
+                        // this menu auto-opened for its quick-picks.
+                        MenuHeader(stringResource(R.string.common_dirs_pick_device))
+                        profiles.forEach { p ->
+                            DropdownMenuItem(
+                                text = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
+                                trailingIcon = if (p.id == serverId) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = CodegTheme.colors.accent) }
+                                } else null,
+                                onClick = {
+                                    if (p.id != serverId) onJump(-1, null, p.id)
+                                    onClose()
+                                },
+                            )
+                        }
+                    }
+                    if (!ephemeral) SegmentedTabs(tab) { tab = it }
                     Box(Modifier.fillMaxSize()) {
                         val client = ui.client
                         if (client != null) {
-                            when (tab) {
-                                ProjectTab.FILES -> FolderFilesView(client, folder.path)
-                                ProjectTab.CHANGES -> FolderChangesView(viewModel, client, folder.path, onCommit = { showCommit = true })
-                                ProjectTab.COMMITS -> FolderCommitsView(viewModel, client, folder.path)
+                            if (folder != null) {
+                                when (tab) {
+                                    ProjectTab.FILES -> FolderFilesView(
+                                        client,
+                                        folder.path,
+                                        fileSortMode = fileSortMode,
+                                        onSortChange = viewModel::setFileSortMode,
+                                        fileSortDesc = fileSortDesc,
+                                        onSortDescChange = viewModel::setFileSortDesc,
+                                    )
+                                    ProjectTab.CHANGES -> FolderChangesView(viewModel, client, folder.path, onCommit = { showCommit = true })
+                                    ProjectTab.COMMITS -> FolderCommitsView(viewModel, client, folder.path)
+                                }
+                            } else {
+                                // 批v180-C: ephemeral browse renders the persistent
+                                // expand/collapse tree (lazy children, expand memory per
+                                // device/root, breadcrumb re-root). Writes stay anchored
+                                // to the browsed path — ops beyond it fail with the clear
+                                // outside-workspace error (FileSurfaceHost keeps the same
+                                // rootPath contract). Registered projects keep the
+                                // drill-down Files tab above.
+                                FilesTreeView(client, rootPath = ui.browsePath.orEmpty(), serverId = serverId)
                             }
                         }
                     }
@@ -144,29 +286,63 @@ fun ProjectDetailScreen(
     }
 }
 
+/** 48dp single-row chrome: back · badge · name · branch · ⋯ jump menu (slot content). */
 @Composable
-private fun Header(name: String, path: String, color: Color, branch: String?, running: Int, sessions: Int, onBranchClick: () -> Unit = {}) {
+private fun CompactToolbar(
+    name: String,
+    color: Color,
+    branch: String?,
+    onBack: () -> Unit,
+    onBranchClick: () -> Unit,
+    menuOpen: Boolean,
+    onMenuClick: () -> Unit,
+    onMenuDismiss: () -> Unit,
+    menuContent: @Composable (onClose: () -> Unit) -> Unit,
+) {
     val colors = CodegTheme.colors
+
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(color.copy(alpha = 0.22f)).border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(12.dp)))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(path, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                branch?.let { Box(Modifier.clip(RoundedCornerShape(50)).clickable { onBranchClick() }) { BranchPill(it) } }
-                if (running > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        LivePulse(dotSize = 7.dp); Text("$running", fontSize = 11.sp, color = colors.accent)
-                    }
-                }
-                if (sessions > 0) CountBadge(sessions)
+        IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+        }
+        Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.22f)).border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp)))
+        Text(
+            name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        branch?.let {
+            Box(Modifier.clip(RoundedCornerShape(50)).clickable { onBranchClick() }) { BranchPill(it) }
+        }
+        Box {
+            IconButton(onClick = onMenuClick, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.common_more), tint = colors.textPrimary)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = onMenuDismiss) {
+                menuContent(onMenuDismiss)
             }
         }
     }
+}
+
+/** Non-clickable section caption inside the jump menu. */
+@Composable
+private fun MenuHeader(text: String) {
+    Text(
+        text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = CodegTheme.colors.textTertiary,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    )
 }
 
 @Composable
@@ -176,6 +352,6 @@ private fun SegmentedTabs(selected: ProjectTab, onSelect: (ProjectTab) -> Unit) 
         options = entries.map { stringResource(it.labelRes) },
         selectedIndex = entries.indexOf(selected),
         onSelect = { onSelect(entries[it]) },
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
     )
 }
