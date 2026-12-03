@@ -1379,6 +1379,19 @@
             ]
         },
         {
+            "moduleName": "com.journeyapps:zxing-android-embedded",
+            "moduleVersion": "4.3.0",
+            "moduleUrls": [
+                "https://github.com/journeyapps/zxing-android-embedded"
+            ],
+            "moduleLicenses": [
+                {
+                    "moduleLicense": "The Apache License, Version 2.0",
+                    "moduleLicenseUrl": "https://github.com/journeyapps/zxing-android-embedded/blob/master/COPYING"
+                }
+            ]
+        },
+        {
             "moduleName": "com.squareup.okhttp3:okhttp",
             "moduleVersion": "4.12.0",
             "moduleUrls": [
