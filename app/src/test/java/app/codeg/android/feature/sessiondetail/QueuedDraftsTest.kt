@@ -55,4 +55,17 @@ class QueuedDraftsTest {
         assertEquals(135_000L, backoff(4))
         assertEquals(135_000L, backoff(6))
     }
+
+    @Test
+    fun pauseSurvivesWhileRowsRemainAndEndsWithTheLastRow() {
+        // 批v203 (D1): the failure pause is sticky only while something stays queued
+        // (mirror of the VM's `queuePaused && queue.size > 1` rule on remove/edit).
+        fun pausedAfterRemoval(paused: Boolean, sizeBefore: Int) = paused && sizeBefore > 1
+        assertTrue(pausedAfterRemoval(paused = true, sizeBefore = 3))
+        assertTrue(pausedAfterRemoval(paused = true, sizeBefore = 2))
+        // The last row leaving the queue lifts the hold.
+        assertTrue(!pausedAfterRemoval(paused = true, sizeBefore = 1))
+        // A queue that was never paused stays unpaused.
+        assertTrue(!pausedAfterRemoval(paused = false, sizeBefore = 3))
+    }
 }

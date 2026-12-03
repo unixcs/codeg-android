@@ -2138,7 +2138,12 @@ class SessionDetailViewModel @Inject constructor(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         _ui.update {
-            it.copy(queue = it.queue + QueuedDraft(UUID.randomUUID().toString(), trimmed, Instant.now()))
+            it.copy(
+                queue = it.queue + QueuedDraft(UUID.randomUUID().toString(), trimmed, Instant.now()),
+                // 批v203 (D1, official resume): a fresh user message doubles as "go on"
+                // after a failure pause — the flush re-arms on the next idle hook.
+                queuePaused = false,
+            )
         }
     }
 
@@ -2146,11 +2151,30 @@ class SessionDetailViewModel @Inject constructor(
      *  queue and its text rides the existing restoreDraft → composer chain. */
     fun dequeueForEdit(id: String) {
         val item = _ui.value.queue.firstOrNull { it.id == id } ?: return
-        _ui.update { it.copy(queue = it.queue.filterNot { d -> d.id == id }, restoreDraft = item.text) }
+        _ui.update {
+            it.copy(
+                queue = it.queue.filterNot { d -> d.id == id },
+                restoreDraft = item.text,
+                // 批v203: a hold ends with the last message it held (official withQueue).
+                queuePaused = it.queuePaused && it.queue.size > 1,
+            )
+        }
     }
 
     fun removeQueued(id: String) {
-        _ui.update { it.copy(queue = it.queue.filterNot { d -> d.id == id }) }
+        _ui.update {
+            it.copy(
+                queue = it.queue.filterNot { d -> d.id == id },
+                queuePaused = it.queuePaused && it.queue.size > 1,
+            )
+        }
+    }
+
+    /** 批v203 (D1, official resume): "Send now" on the paused-queue banner — clear the
+     *  hold and retry the head through the ordinary flush (its own guards still apply). */
+    fun resumeQueue() {
+        _ui.update { it.copy(queuePaused = false) }
+        maybeFlushQueue()
     }
 
     /**
@@ -2230,6 +2254,10 @@ class SessionDetailViewModel @Inject constructor(
             val headMessageId = UUID.randomUUID().toString()
             while (true) {
                 if (_ui.value.isInFlight) return@launch
+                // 批v203 (D1): a paused queue waits for the user (Send-now on the
+                // banner, or a fresh queued message) — every retry would fail the
+                // same way the pause was raised for.
+                if (_ui.value.queuePaused) return@launch
                 // A fork in flight re-points the session row; hold the queue until
                 // it lands (the reload flushes again on the new session).
                 if (_ui.value.forking) return@launch
@@ -2277,7 +2305,15 @@ class SessionDetailViewModel @Inject constructor(
                     SendOutcome.FAILED -> {
                         attempt += 1
                         if (attempt >= QUEUE_FLUSH_TRIES) {
-                            _ui.update { it.copy(notice = appContext.getString(R.string.queue_flush_failed)) }
+                            // 批v203 (D1, official pause-after-failure): beyond the notice,
+                            // hold the queue paused — the banner keeps the stall visible
+                            // and resume retries the head in place.
+                            _ui.update {
+                                it.copy(
+                                    notice = appContext.getString(R.string.queue_flush_failed),
+                                    queuePaused = true,
+                                )
+                            }
                             return@launch
                         }
                         delay(flushBackoffMs(attempt))
@@ -4528,6 +4564,10 @@ data class SessionDetailUiState(
     /** Drafts typed while a turn was running, waiting for it to finish (in-memory,
      *  like the web client's queue — a process kill loses them). */
     val queue: List<QueuedDraft> = emptyList(),
+    /** 批v203 (D1, official SendQueue semantics): the flush exhausted its retries —
+     *  the queue holds with the paused banner until the user resumes (Send-now button
+     *  or a fresh queued message) or the queue empties. */
+    val queuePaused: Boolean = false,
     /** The document preview opened from a tapped file path in the transcript (v123). */
     val docPreview: DocPreviewState? = null,
 ) {

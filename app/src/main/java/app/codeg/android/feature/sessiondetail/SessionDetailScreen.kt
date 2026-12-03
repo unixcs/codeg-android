@@ -652,6 +652,8 @@ fun SessionDetailScreen(
                     onEdit = viewModel::dequeueForEdit,
                     onDelete = viewModel::removeQueued,
                     canInsert = ui.steeringAvailable,
+                    paused = ui.queuePaused,
+                    onResume = viewModel::resumeQueue,
                 )
                 ComposeBar(
                     text = draft,
