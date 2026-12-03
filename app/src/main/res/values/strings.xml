@@ -887,6 +887,7 @@
     <string name="common_move_up">Move up</string>
     <string name="common_move_down">Move down</string>
     <string name="session_toc_open">Message list</string>
+    <string name="session_toc_total">%1$d messages</string>
     <string name="session_toc_image">[Image]</string>
 
     <!-- ===== Session Detail · Ask / Permission / Tool / Plan / Timeline ===== -->

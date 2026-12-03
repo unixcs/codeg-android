@@ -427,6 +427,19 @@ fun SessionDetailScreen(
             TocEntry(index = idx, node = node, preview = preview, timestamp = turn.timestamp)
         }
     }
+    // 批v203 (D7, official MessageNavSheet): the entry the sheet marks as being read —
+    // the last user message at or above the viewport's top, tracked live while the
+    // sheet is open (a static viewport keeps it stable).
+    val currentTocNodeId by remember(showToc) {
+        derivedStateOf {
+            if (!showToc) return@derivedStateOf null
+            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
+                ?: return@derivedStateOf null
+            val firstIdx = nodes.indexOfFirst { it.id == first }
+            if (firstIdx < 0) return@derivedStateOf null
+            tocEntries.lastOrNull { it.index <= firstIdx }?.node?.id
+        }
+    }
 
     // Native stick-to-bottom: auto-follow only while the bottom anchor is in view.
     val isAtBottom by remember {
@@ -857,6 +870,7 @@ fun SessionDetailScreen(
 
     if (showToc) MessageTocSheet(
         entries = tocEntries,
+        currentNodeId = currentTocNodeId,
         onJump = { id ->
             showToc = false
             jumpToMessage(id)
@@ -906,31 +920,57 @@ private data class TocEntry(
 )
 
 /** Bottom sheet listing every user message in order; tapping one scrolls the transcript
- *  to it and flash-highlights the row. Hidden entirely when there are no user messages. */
+ *  to it and flash-highlights the row. Hidden entirely when there are no user messages.
+ *  批v203 (D7, official MessageNav format): header carries the total count and the
+ *  message currently in view is marked — accent row wash + filled number chip — with
+ *  the sheet opening scrolled onto it. Fork keeps its right-corner entry and the
+ *  preview/time rows official's sheet lacks. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MessageTocSheet(
     entries: List<TocEntry>,
+    currentNodeId: String?,
     onJump: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = CodegTheme.colors
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentNodeId, entries.size) {
+        // Open on the message being read (official behavior).
+        val idx = entries.indexOfFirst { it.node.id == currentNodeId }.takeIf { it >= 0 } ?: entries.lastIndex
+        if (idx > 0) listState.scrollToItem(idx)
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text(
-            stringResource(R.string.session_toc_open),
-            style = MaterialTheme.typography.titleMedium,
-            color = colors.textPrimary,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.session_toc_open),
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                stringResource(R.string.session_toc_total, entries.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textTertiary,
+            )
+        }
         LazyColumn(
             // Content-bound height: a 2-entry TOC shouldn't stretch into a full-height sheet.
             modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).sheetContentScrollLock(),
+            state = listState,
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
             itemsIndexed(entries, key = { _, e -> e.node.id }) { ordinal, entry ->
+                val current = entry.node.id == currentNodeId
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(if (current) colors.accent.copy(alpha = 0.1f) else Color.Transparent)
                         .clickable { onJump(entry.node.id) }
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -939,8 +979,12 @@ private fun MessageTocSheet(
                     Text(
                         "${ordinal + 1}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.textTertiary,
-                        modifier = Modifier.widthIn(min = 20.dp),
+                        color = if (current) colors.onAccent else colors.textSecondary,
+                        modifier = Modifier
+                            .widthIn(min = 24.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (current) colors.accent else colors.surfaceStroke)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                     Text(
                         entry.preview ?: stringResource(R.string.session_toc_image),
