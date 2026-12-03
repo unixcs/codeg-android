@@ -664,11 +664,15 @@ internal fun FileActionSheet(
     val context = androidx.compose.ui.platform.LocalContext.current
     // 审查F4: the display root can sit ABOVE the write anchor (breadcrumb
     // re-root / tree long-press). Reads (display/open-with/download) keep the
-    // 批v178 re-root semantics and work anywhere; WRITES need a real in-anchor
-    // relative path — the three write rows refuse with the explicit error when
-    // the target sits outside ("" is an unreachable placeholder: the dialogs
-    // only open from the guarded rows).
-    val relForRead = target.path.removePrefix("$rootPath/")
+    // 批v178 re-root semantics and work anywhere — the old removePrefix left an
+    // absolute path here for out-of-root targets, and the server answered the
+    // open-with/download rows with "Path must be relative" (2026-12-03 user
+    // report: a Word doc under /mnt/Projects/卖房中介案 dead-ended all rows).
+    // WRITES need a real in-anchor relative path — the three write rows refuse
+    // with the explicit error when the target sits outside ("" is an
+    // unreachable placeholder: the dialogs only open from the guarded rows).
+    val relForReadPair = relPathOrNull(rootPath, target.path)?.let { rootPath to it }
+        ?: outsideRootRead(rootPath, target.path)
     val relForWrite = relPathOrNull(rootPath, target.path) ?: ""
 
     fun run(block: suspend () -> Unit) {
@@ -689,7 +693,7 @@ internal fun FileActionSheet(
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(target.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(relForRead, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            Text(relForReadPair?.second ?: target.path, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             if (copied) {
                 Text(stringResource(R.string.folders_path_copied), color = colors.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -698,25 +702,37 @@ internal fun FileActionSheet(
             }
             ActionRow(Icons.Rounded.Visibility, stringResource(R.string.files_action_open)) { onOpen() }
             if (!target.isDir) {
-                ActionRow(Icons.Rounded.Edit, stringResource(R.string.files_action_edit)) { onEdit() }
-                ActionRow(Icons.Rounded.Download, stringResource(R.string.files_action_download)) { showDownloadBrowser = true }
+                // 编辑 only for shapes the text editor can read — binary files get a
+                // server rejection, not an editor.
+                val editableKind = previewKindOf(target.name).let { it == PreviewKind.TEXT || it == PreviewKind.MARKDOWN }
+                if (editableKind) {
+                    ActionRow(Icons.Rounded.Edit, stringResource(R.string.files_action_edit)) { onEdit() }
+                }
+                ActionRow(Icons.Rounded.Download, stringResource(R.string.files_action_download)) {
+                    if (relForReadPair == null) error = outsideWorkspaceMsg else showDownloadBrowser = true
+                }
                 // 批v125: pull the file into the app cache, then hand the URI to the
                 // system — the Android open-with card decides which app handles it.
                 ActionRow(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.files_action_open_with)) {
                     if (shareBusy) return@ActionRow
-                    shareBusy = true
-                    error = null
-                    scope.launch {
-                        val result = runCatching {
-                            openWithWorkspaceFile(context, client, rootPath, relForRead, target.name)
+                    val pair = relForReadPair
+                    if (pair == null) {
+                        error = outsideWorkspaceMsg
+                    } else {
+                        shareBusy = true
+                        error = null
+                        scope.launch {
+                            val result = runCatching {
+                                openWithWorkspaceFile(context, client, pair.first, pair.second, target.name)
+                            }
+                            shareBusy = false
+                            result.fold(
+                                onSuccess = {
+                                    error = null
+                                },
+                                onFailure = { failure -> error = failure.message ?: failure.javaClass.simpleName },
+                            )
                         }
-                        shareBusy = false
-                        result.fold(
-                            onSuccess = {
-                                error = null
-                            },
-                            onFailure = { failure -> error = failure.message ?: failure.javaClass.simpleName },
-                        )
                     }
                 }
             }
@@ -788,10 +804,13 @@ internal fun FileActionSheet(
     }
 
     if (showDownloadBrowser) {
+        // Reads re-root outside the workspace (批v178 semantics); the row above
+        // refuses when no sane (root, relative) pair exists.
+        val readPair = requireNotNull(relForReadPair)
         DownloadTargetBrowser(
             client = client,
-            rootPath = rootPath,
-            rel = relForRead,
+            rootPath = readPair.first,
+            rel = readPair.second,
             onDone = { showDownloadBrowser = false; onDone() },
             onDismiss = { showDownloadBrowser = false },
         )
@@ -1190,6 +1209,27 @@ private fun FilePreview(
                     r.isFailure -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             InlineError(Icons.AutoMirrored.Rounded.InsertDriveFile, stringResource(R.string.files_read_failed), r.exceptionOrNull()?.message ?: stringResource(R.string.files_error), onRetry = reload)
+                            // 批v202: binary files (Word/Excel/PDF/zip…) always fail the
+                            // text preview RPC — offer the open-with escape hatch the
+                            // session-detail preview has, instead of a dead Retry.
+                            val readPair = rootedPair
+                            if (readPair != null) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        runCatching {
+                                            openWithWorkspaceFile(
+                                                context = previewContext,
+                                                client = client,
+                                                rootPath = readPair.first,
+                                                path = readPair.second,
+                                                fileName = absPath.substringAfterLast('/'),
+                                            )
+                                        }
+                                    }
+                                }, modifier = Modifier.padding(top = 8.dp)) {
+                                    Text(stringResource(R.string.files_action_open_with))
+                                }
+                            }
                             // The absolute path is the first diagnostic anyone asks for.
                             Text(
                                 absPath,
