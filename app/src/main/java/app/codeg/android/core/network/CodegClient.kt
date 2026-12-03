@@ -62,6 +62,12 @@ import app.codeg.android.core.model.QuestionAnswer
 import app.codeg.android.core.model.RespondPermissionBody
 import app.codeg.android.core.model.SubmitFeedbackBody
 import app.codeg.android.core.model.ConversationSummary
+import app.codeg.android.core.model.ConversationTag
+import app.codeg.android.core.model.CreateConversationTagBody
+import app.codeg.android.core.model.ConversationTagIdBody
+import app.codeg.android.core.model.ReorderConversationTagsBody
+import app.codeg.android.core.model.UpdateConversationTagBody
+import app.codeg.android.core.model.UpdateConversationTagsBody
 import app.codeg.android.core.model.UpdateConversationPinnedBody
 import app.codeg.android.core.model.UpdateConversationStatusBody
 import app.codeg.android.core.model.UpdateConversationTitleBody
@@ -244,6 +250,46 @@ class CodegClient(
     /** Open (non-chat) folders only — the new-session folder picker's source. */
     suspend fun listOpenFolders(): List<FolderDetail> =
         sendDecoded("list_open_folder_details", encode(EmptyBody), ListSerializer(FolderDetail.serializer()))
+
+    // ---- Conversation tags (批v203 D6, official v1.3.0 port; server 0.47+) ----
+
+    /** Every tag: global ones first, then by folder, each scope in its order. */
+    suspend fun listConversationTags(): List<ConversationTag> =
+        sendDecoded("list_conversation_tags", encode(EmptyBody), ListSerializer(ConversationTag.serializer()))
+
+    /** A new tag at the end of its scope. Null [folderId] = global. The server trims the name and caps it at 64 characters. */
+    suspend fun createConversationTag(folderId: Int?, name: String, color: String): ConversationTag =
+        sendDecoded(
+            "create_conversation_tag",
+            encode(CreateConversationTagBody(folderId, name, color)),
+            ConversationTag.serializer(),
+        )
+
+    /** Rename and/or recolour a tag; a null field is left alone. */
+    suspend fun updateConversationTag(tagId: Int, name: String?, color: String?): ConversationTag =
+        sendDecoded(
+            "update_conversation_tag",
+            encode(UpdateConversationTagBody(tagId, name, color)),
+            ConversationTag.serializer(),
+        )
+
+    /** Delete a tag, taking it off every conversation that has it. */
+    suspend fun deleteConversationTag(tagId: Int) {
+        send("delete_conversation_tag", encode(ConversationTagIdBody(tagId)))
+    }
+
+    /** One scope's complete order: each id takes its position in [tagIds]. */
+    suspend fun reorderConversationTags(tagIds: List<Int>) {
+        send("reorder_conversation_tags", encode(ReorderConversationTagsBody(tagIds)))
+    }
+
+    /** Put tags on or take them off a conversation; answers with its summary as it now stands. */
+    suspend fun updateConversationTags(conversationId: Int, add: List<Int>, remove: List<Int>): ConversationSummary =
+        sendDecoded(
+            "update_conversation_tags",
+            encode(UpdateConversationTagsBody(conversationId, add, remove)),
+            ConversationSummary.serializer(),
+        )
 
     /** Conversations, optionally filtered by folder / status / search text. */
     suspend fun listConversations(

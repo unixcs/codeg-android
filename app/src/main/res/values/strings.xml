@@ -2063,4 +2063,29 @@
     <string name="session_import_folder_toggle">Toggle all sessions in %1$s</string>
     <string name="workbench_stat_usage">Today\'s tokens</string>
     <string name="workbench_stat_usage_action">View usage</string>
+
+    <!-- Conversation tags (批v203 D6, official v1.3.0 port) -->
+    <string name="tags_title">Tags</string>
+    <string name="tags_menu">Tags…</string>
+    <string name="tags_global">Global</string>
+    <string name="tags_folder_fallback">This folder</string>
+    <string name="tags_other_folders">Other folders</string>
+    <string name="tags_search_placeholder">Search or create a tag…</string>
+    <string name="tags_picker_empty">No tags yet. Type a name to create one.</string>
+    <string name="tags_picker_no_results">No matching tags</string>
+    <string name="tags_create_global">Create global tag “%1$s”</string>
+    <string name="tags_create_in_folder">Create “%1$s” in %2$s</string>
+    <string name="tags_load_failed">Couldn\'t load tags</string>
+    <string name="tags_assign_failed">Couldn\'t update the conversation\'s tags</string>
+    <string name="tags_create_failed">Couldn\'t create the tag</string>
+    <string name="tags_filter_title">Filter by tags</string>
+    <string name="tags_filter_search">Search tags…</string>
+    <string name="tags_filter_match">Match</string>
+    <string name="tags_filter_any">Any</string>
+    <string name="tags_filter_all">All</string>
+    <string name="tags_filter_mode_any">Match any</string>
+    <string name="tags_filter_mode_all">Match all</string>
+    <string name="tags_filter_clear">Clear filter</string>
+    <string name="tags_filter_no_tags">No tags yet. Add one from a conversation\'s menu.</string>
+    <string name="tags_filter_remove">Remove “%1$s” from the filter</string>
 </resources>

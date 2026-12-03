@@ -511,3 +511,42 @@ data class ForkResult(
     val originalSessionId: String? = null,
     val siblingConversationId: Int? = null,
 )
+
+// MARK: - Conversation tags (批v203 D6, official v1.3.0 port)
+
+/**
+ * `create_conversation_tag`. Null [folderId] (omitted) = a global tag; a
+ * worktree's folder gives its repo's scope. The server trims and caps the name.
+ */
+@Serializable
+data class CreateConversationTagBody(
+    val folderId: Int? = null,
+    val name: String,
+    val color: String,
+)
+
+/** `update_conversation_tag`: rename and/or recolour; a null field is left alone. */
+@Serializable
+data class UpdateConversationTagBody(
+    val tagId: Int,
+    val name: String? = null,
+    val color: String? = null,
+)
+
+/** `delete_conversation_tag` / `reorder_conversation_tags` in one id shape. */
+@Serializable
+data class ConversationTagIdBody(val tagId: Int)
+
+@Serializable
+data class ReorderConversationTagsBody(val tagIds: List<Int>)
+
+/**
+ * `update_conversation_tags`: put tags on or take them off a conversation; the
+ * server answers with the conversation's summary as it now stands.
+ */
+@Serializable
+data class UpdateConversationTagsBody(
+    val conversationId: Int,
+    val add: List<Int> = emptyList(),
+    val remove: List<Int> = emptyList(),
+)

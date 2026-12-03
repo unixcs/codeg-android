@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
@@ -88,7 +89,12 @@ import app.codeg.android.core.designsystem.theme.CodegMono
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.designsystem.theme.colorFromHex
 import app.codeg.android.core.model.ConversationSummary
+import app.codeg.android.core.model.ConversationTag
 import app.codeg.android.feature.main.LocalBarsVisible
+import app.codeg.android.feature.tags.ConversationTags
+import app.codeg.android.feature.tags.TagFilterBar
+import app.codeg.android.feature.tags.TagFilterSheet
+import app.codeg.android.feature.tags.TagPickerSheet
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -167,6 +173,10 @@ fun SessionListScreen(
     // open must discard it — the held id is server-local and would hit the wrong device.
     var pendingDelete by remember(selectedId) { mutableStateOf<ConversationSummary?>(null) }
     var pendingRename by remember(selectedId) { mutableStateOf<ConversationSummary?>(null) }
+    // 批v203 D6: the tag-filter sheet and the per-row tag picker (server-local ids —
+    // the same discard-on-device-switch rule as pendingDelete/pendingRename).
+    var showTagFilter by remember(selectedId) { mutableStateOf(false) }
+    var tagPickerTarget by remember(selectedId) { mutableStateOf<ConversationSummary?>(null) }
     // Hoisted "添加到项目" target (one sheet per screen, review #9): the owning
     // device id rides along because conversation ids are server-local.
     var addToTarget by remember { mutableStateOf<Pair<String, ConversationSummary>?>(null) }
@@ -234,6 +244,14 @@ fun SessionListScreen(
                             Icons.Rounded.CloudDownload,
                             contentDescription = stringResource(R.string.session_import_title),
                             tint = colors.textSecondary,
+                        )
+                    }
+                    // 批v203 D6: tag filter — tinted accent while a filter is live.
+                    IconButton(onClick = { showTagFilter = true }) {
+                        Icon(
+                            Icons.Rounded.Sell,
+                            contentDescription = stringResource(R.string.tags_filter_title),
+                            tint = if (ui.tagFilter.isActive) colors.accent else colors.textSecondary,
                         )
                     }
                     // 批v153（UX 审查）：会话页补搜索入口——此前按名字找会话必须
@@ -331,42 +349,57 @@ fun SessionListScreen(
                 }
 
                 else -> {
-                    PullToRefreshBox(
-                        isRefreshing = ui.isRefreshing,
-                        onRefresh = viewModel::refresh,
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        SessionList(
-                            sections = sections,
-                            hiddenCount = hiddenCount,
-                            collapsed = collapsed,
-                            onToggleSection = { id ->
-                                val next = if (id in collapsed) collapsed - id else collapsed + id
-                                collapsed = next
-                                scope.launch {
-                                    displayStore.setCollapsed(selectedId ?: "", next)
-                                }
-                            },
-                            onOpenConversation = onOpenConversation,
-                            onTogglePin = { conv -> viewModel.setPinned(conv, !conv.isPinned) },
-                            onHandoff = onHandoff,
-                            onDelete = { conv -> pendingDelete = conv },
-                            onAddToProject = selectedId?.let { sid ->
-                                { conv -> addToTarget = sid to conv }
-                            },
-                            onRename = { conv -> pendingRename = conv },
-                            boardMenu = boardMenu,
-                            serverId = selectedId,
-                            onLongPressSection = { section -> hiddenTarget = section },
-                            onOpenHiddenManager = { showHiddenManager = true },
-                            // A refresh that failed over a still-populated list: surface
-                            // it inline above the rows rather than swallowing it.
-                            refreshError = ui.error,
-                            onRetry = viewModel::refresh,
-                            onDismissError = viewModel::dismissError,
-                            swipeLeft = swipeLeft,
-                            swipeRight = swipeRight,
-                        )
+                    Column(Modifier.fillMaxSize()) {
+                        // 批v203 D6: the strip over a filtered list — picked tags,
+                        // mode, clear (web SidebarTagFilterBar).
+                        if (ui.tagFilter.isActive) {
+                            TagFilterBar(
+                                filter = ui.tagFilter,
+                                tags = ui.tags,
+                                onChange = viewModel::setTagFilter,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                        PullToRefreshBox(
+                            isRefreshing = ui.isRefreshing,
+                            onRefresh = viewModel::refresh,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            SessionList(
+                                sections = sections,
+                                hiddenCount = hiddenCount,
+                                collapsed = collapsed,
+                                onToggleSection = { id ->
+                                    val next = if (id in collapsed) collapsed - id else collapsed + id
+                                    collapsed = next
+                                    scope.launch {
+                                        displayStore.setCollapsed(selectedId ?: "", next)
+                                    }
+                                },
+                                onOpenConversation = onOpenConversation,
+                                onTogglePin = { conv -> viewModel.setPinned(conv, !conv.isPinned) },
+                                onHandoff = onHandoff,
+                                onDelete = { conv -> pendingDelete = conv },
+                                onAddToProject = selectedId?.let { sid ->
+                                    { conv -> addToTarget = sid to conv }
+                                },
+                                onRename = { conv -> pendingRename = conv },
+                                boardMenu = boardMenu,
+                                serverId = selectedId,
+                                onLongPressSection = { section -> hiddenTarget = section },
+                                onOpenHiddenManager = { showHiddenManager = true },
+                                // A refresh that failed over a still-populated list: surface
+                                // it inline above the rows rather than swallowing it.
+                                refreshError = ui.error,
+                                onRetry = viewModel::refresh,
+                                onDismissError = viewModel::dismissError,
+                                swipeLeft = swipeLeft,
+                                swipeRight = swipeRight,
+                                // 批v203 D6: resolved tags for the chips + the row picker.
+                                tagsById = remember(ui.tags) { ui.tags.associateBy { it.id } },
+                                onEditTags = { conv -> tagPickerTarget = conv },
+                            )
+                        }
                     }
                 }
             }
@@ -440,6 +473,26 @@ fun SessionListScreen(
             onDismiss = { addToTarget = null },
         )
     }
+
+    // 批v203 D6: the filter sheet and the row's tag picker. Both read live state,
+    // so a toggle/pick made inside recomposes the list at once.
+    if (showTagFilter) {
+        TagFilterSheet(
+            tags = ui.tags,
+            conversations = ui.conversations,
+            folders = ui.folders,
+            filter = ui.tagFilter,
+            onChange = viewModel::setTagFilter,
+            onDismiss = { showTagFilter = false },
+        )
+    }
+
+    tagPickerTarget?.let { conversation ->
+        TagPickerSheet(
+            conversation = conversation,
+            onDismiss = { tagPickerTarget = null },
+        )
+    }
 }
 
 /** Initial collect value: nothing hidden, nothing collapsed. */
@@ -468,6 +521,10 @@ private fun SessionList(
     onDismissError: () -> Unit,
     swipeLeft: SessionSwipeAction?,
     swipeRight: SessionSwipeAction?,
+    /** 批v203 D6: the server's tags by id — resolved per row into chips. */
+    tagsById: Map<Int, ConversationTag>,
+    /** 批v203 D6: open the tag picker for a row (null hides the menu item). */
+    onEditTags: ((ConversationSummary) -> Unit)?,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -521,6 +578,9 @@ private fun SessionList(
                         onDelete = { onDelete(row.conversation) },
                         onAddToProject = onAddToProject?.let { cb -> { cb(row.conversation) } },
                         onRename = { onRename(row.conversation) },
+                        // 批v203 D6: chips after the title + the 标签 menu item.
+                        tags = ConversationTags.resolve(row.conversation.tagIds, tagsById),
+                        onEditTags = onEditTags?.let { cb -> { cb(row.conversation) } },
                         onBoard = boardMenu.isOnBoard(serverId.orEmpty(), row.conversation.id),
                         onToggleBoard = serverId?.let { sid ->
                             {

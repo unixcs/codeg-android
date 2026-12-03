@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +52,9 @@ data class CenteredAction(
 fun CenteredActionMenu(
     actions: List<CenteredAction>,
     onDismiss: () -> Unit,
+    /** 批v203 D6 (方案A): draw a divider before each listed index — the boundary
+     *  between the row's own actions and a later group (e.g. official's 标签). */
+    groupBreaks: Set<Int> = emptySet(),
 ) {
     val colors = CodegTheme.colors
     Dialog(
@@ -76,7 +80,10 @@ fun CenteredActionMenu(
                 modifier = Modifier.widthIn(min = 200.dp, max = 320.dp),
             ) {
                 Column(Modifier.padding(vertical = 6.dp)) {
-                    actions.forEach { action ->
+                    actions.forEachIndexed { index, action ->
+                        if (index in groupBreaks && index > 0) {
+                            HorizontalDivider(color = colors.surfaceStroke)
+                        }
                         val tint = if (action.destructive) colors.danger else colors.textPrimary
                         Row(
                             Modifier

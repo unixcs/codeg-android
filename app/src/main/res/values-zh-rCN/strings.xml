@@ -2045,4 +2045,29 @@
     <string name="session_import_folder_toggle">全选或取消「%1$s」的全部会话</string>
     <string name="workbench_stat_usage">今日</string>
     <string name="workbench_stat_usage_action">查看用量</string>
+
+    <!-- Conversation tags (批v203 D6, official v1.3.0 port) -->
+    <string name="tags_title">标签</string>
+    <string name="tags_menu">标签…</string>
+    <string name="tags_global">全局</string>
+    <string name="tags_folder_fallback">此文件夹</string>
+    <string name="tags_other_folders">其他文件夹</string>
+    <string name="tags_search_placeholder">搜索或新建标签…</string>
+    <string name="tags_picker_empty">还没有标签。输入名字即可新建。</string>
+    <string name="tags_picker_no_results">没有匹配的标签</string>
+    <string name="tags_create_global">新建全局标签「%1$s」</string>
+    <string name="tags_create_in_folder">在 %2$s 中新建「%1$s」</string>
+    <string name="tags_load_failed">标签加载失败</string>
+    <string name="tags_assign_failed">会话标签更新失败</string>
+    <string name="tags_create_failed">标签创建失败</string>
+    <string name="tags_filter_title">按标签筛选</string>
+    <string name="tags_filter_search">搜索标签…</string>
+    <string name="tags_filter_match">匹配</string>
+    <string name="tags_filter_any">任一</string>
+    <string name="tags_filter_all">全部</string>
+    <string name="tags_filter_mode_any">匹配任一</string>
+    <string name="tags_filter_mode_all">匹配全部</string>
+    <string name="tags_filter_clear">清除筛选</string>
+    <string name="tags_filter_no_tags">还没有标签。可在会话菜单里添加。</string>
+    <string name="tags_filter_remove">从筛选中移除「%1$s」</string>
 </resources>

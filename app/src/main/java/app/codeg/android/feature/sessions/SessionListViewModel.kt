@@ -23,9 +23,11 @@ import app.codeg.android.core.datastore.AppSettingsStore
 import app.codeg.android.core.datastore.ChatListDisplayStore
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.model.ConversationSummary
+import app.codeg.android.core.model.ConversationTag
 import app.codeg.android.core.model.FolderDetail
 import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.displayMessage
+import app.codeg.android.feature.tags.TagFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -92,9 +94,19 @@ class SessionListViewModel @Inject constructor(
      */
     val sections: StateFlow<List<SessionSection>> =
         _ui
-            .map { GroupingInput(it.folders, it.conversations) }
+            .map { GroupingInput(it.folders, it.conversations, it.tagFilter) }
             .distinctUntilChanged()
-            .map { buildSessionSections(it.folders, it.conversations) }
+            .map { input ->
+                // 批v203 D6: the tag filter bites before grouping, so the sections
+                // only ever see matching rows (same shape as the aggregate's
+                // filter-then-group).
+                val matching = if (input.tagFilter.isActive) {
+                    input.conversations.filter { input.tagFilter.matches(it) }
+                } else {
+                    input.conversations
+                }
+                buildSessionSections(input.folders, matching)
+            }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -110,6 +122,8 @@ class SessionListViewModel @Inject constructor(
     private data class GroupingInput(
         val folders: List<FolderDetail>,
         val conversations: List<ConversationSummary>,
+        /** 批v203 D6: the tag filter rides along so toggling it re-groups the list. */
+        val tagFilter: TagFilter,
     )
 
     /** 批v160: base tuple of [aggregateSections] — the inner combine's output (7
@@ -126,6 +140,10 @@ class SessionListViewModel @Inject constructor(
     private var loadedEndpoint: String? = null
     private var loadedProfileId: String? = null
     private var fetchGeneration = 0
+
+    /** 批v203 D6: the tag filter per server id — switching devices restores each
+     *  server's own filter instead of leaking one device's filter into another. */
+    private val tagFilters = HashMap<String, TagFilter>()
 
     /** Set while aggregate is on and a device-list invalidation (delete/rename
      *  from anywhere) only reached the aggregate tick — the single-device list
@@ -249,6 +267,9 @@ class SessionListViewModel @Inject constructor(
         val endpoint = "${profile.id}|${profile.baseUrl}|${repository.token(profile.id)?.hashCode()}"
         val changed = endpoint != loadedEndpoint
         loadedEndpoint = endpoint
+        // 批v203 D6: restore this server's own tag filter (the tags themselves
+        // refill in fetch); the reset branch above already cleared everything.
+        _ui.update { it.copy(tagFilter = tagFilters[profile.id] ?: TagFilter.NONE) }
         val resolved = repository.client(profile)
         client = resolved
         if (resolved == null) {
@@ -769,7 +790,11 @@ class SessionListViewModel @Inject constructor(
                 coroutineScope {
                     val folders = async { active.listFolders() }
                     val conversations = async { active.listConversations() }
-                    folders.await() to conversations.await()
+                    // 批v203 D6: tags ride the same round. A server without the
+                    // tags API (or a hiccup) must not fail the list — it just
+                    // renders no chips and an empty filter sheet.
+                    val tags = async { runCatching { active.listConversationTags() }.getOrDefault(emptyList()) }
+                    Triple(folders.await(), conversations.await(), tags.await())
                 }
             }
             if (token != fetchGeneration) return
@@ -785,10 +810,14 @@ class SessionListViewModel @Inject constructor(
                 }
                 return
             }
+            val liveTagIds = result.third.map { it.id }.toSet()
             _ui.update {
                 it.copy(
                     folders = result.first,
                     conversations = result.second,
+                    tags = result.third,
+                    // Dead ids (tag deleted elsewhere) drop out of the filter.
+                    tagFilter = it.tagFilter.pruned(liveTagIds),
                     hasLoaded = true,
                     isLoading = false,
                     isRefreshing = false,
@@ -835,6 +864,12 @@ class SessionListViewModel @Inject constructor(
     }
 
     fun dismissError() = _ui.update { it.copy(error = null) }
+
+    /** 批v203 D6: set the Chats list's tag filter — remembered per server. */
+    fun setTagFilter(filter: TagFilter) {
+        loadedProfileId?.let { tagFilters[it] = filter }
+        _ui.update { it.copy(tagFilter = filter) }
+    }
 
     /**
      * Delete a conversation from the Chats list. The row leaves the list
@@ -907,6 +942,11 @@ class SessionListViewModel @Inject constructor(
 data class SessionListUiState(
     val folders: List<FolderDetail> = emptyList(),
     val conversations: List<ConversationSummary> = emptyList(),
+    /** 批v203 D6: every tag the server has — chips and the filter sheet read it;
+     *  empty (not null) when the server lacks the API, which renders nothing. */
+    val tags: List<ConversationTag> = emptyList(),
+    /** 批v203 D6: the active tag filter (per server; see [SessionListViewModel.tagFilters]). */
+    val tagFilter: TagFilter = TagFilter.NONE,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val hasLoaded: Boolean = false,

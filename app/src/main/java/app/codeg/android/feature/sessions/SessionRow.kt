@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,6 +59,8 @@ import app.codeg.android.core.designsystem.component.statusColor
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.data.isLiveFresh
 import app.codeg.android.core.model.ConversationSummary
+import app.codeg.android.core.model.ConversationTag
+import app.codeg.android.feature.tags.RowTagChips
 
 // 批v165 R4: were compiled per rendered row inside referenceBadge().
 private val WS_RUN_RE = Regex("\\s*[\\r\\n]+\\s*")
@@ -99,6 +102,11 @@ fun SessionRow(
     /** 批v179: the 多选 entry (feed batch delete) — entering select mode with
      *  this row pre-picked. Null (every surface but the Activity feed) hides it. */
     onMultiSelect: (() -> Unit)? = null,
+    /** 批v203 D6: the row's resolved tags, drawn as chips right after the title
+     *  (renders nothing when empty). */
+    tags: List<ConversationTag> = emptyList(),
+    /** 批v203 D6: open the tag picker for this conversation. Null hides the menu item. */
+    onEditTags: (() -> Unit)? = null,
     serverName: String? = null,
     unread: Boolean = false,
     /** Floating-ball "cycle session" feedback (batch v132): glowing border + tint. */
@@ -124,7 +132,7 @@ fun SessionRow(
     val colors = CodegTheme.colors
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onTogglePin != null || onHandoff != null || onDelete != null || onAddToProject != null ||
-        onRename != null || onToggleBoard != null || onMultiSelect != null
+        onRename != null || onToggleBoard != null || onMultiSelect != null || onEditTags != null
     val clipboard = LocalClipboardManager.current
     // 批v170 克制化：悬浮球聚焦高亮走中性浅灰+细边框，accent 让给语义点。
     val highlightBg by animateColorAsState(
@@ -274,6 +282,10 @@ fun SessionRow(
                 modifier = Modifier.weight(1f),
             )
 
+            // 批v203 D6: the conversation's tags inline after the title — nothing
+            // renders when it carries none, so the row shape is unchanged.
+            RowTagChips(tags)
+
             if (serverName != null) {
                 Text(
                     text = serverName,
@@ -338,6 +350,9 @@ fun SessionRow(
     // per visible row would exhaust the window limit (DropdownMenu's Popup composed
     // nothing while closed).
     if (hasMenu && menuOpen) {
+        // 批v203 D6 (方案A): the fork's own items stay on top; official's 标签 opens a
+        // second group behind a divider. 删除 stays last (destructive convention).
+        var tagsGroupStart = -1
         CenteredActionMenu(
             actions = buildList {
                 if (onTogglePin != null) {
@@ -410,6 +425,16 @@ fun SessionRow(
                         ),
                     )
                 }
+                if (onEditTags != null) {
+                    tagsGroupStart = size
+                    add(
+                        CenteredAction(
+                            icon = Icons.Rounded.Sell,
+                            label = stringResource(R.string.tags_menu),
+                            onClick = onEditTags,
+                        ),
+                    )
+                }
                 if (onDelete != null) {
                     add(
                         CenteredAction(
@@ -421,6 +446,7 @@ fun SessionRow(
                     )
                 }
             },
+            groupBreaks = if (tagsGroupStart > 0) setOf(tagsGroupStart) else emptySet(),
             onDismiss = { menuOpen = false },
         )
     }

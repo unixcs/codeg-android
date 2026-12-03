@@ -34,6 +34,10 @@ data class ConversationSummary(
      * `updated_at` — the "Pinned" group sorts by this instead. */
     @Serializable(with = InstantSerializer::class)
     val pinnedAt: Instant? = null,
+    /** 批v203 (D6): the conversation's tag ids, unordered (display order comes
+     *  from the tag list's [ConversationTag.sortOrder]). The 0.47+ server
+     *  populates this on every summary; absent on an older one → empty. */
+    val tagIds: List<Int> = emptyList(),
 ) {
     /** Non-empty, trimmed user title, or null for an unnamed session. Render
      * verbatim (user data); fall back to a localized "Untitled session" only
