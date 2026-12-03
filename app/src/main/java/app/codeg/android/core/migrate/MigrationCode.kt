@@ -51,7 +51,7 @@ data class MigrateIdea(
 
 @Serializable
 data class MigratePayload(
-    val format: String = MIGRATE_FORMAT,
+    val format: String = MigrationCode.MIGRATE_FORMAT,
     val schema_version: Int = 2,
     val exported_at: Long,
     val servers: List<MigrateServer> = emptyList(),
@@ -63,7 +63,7 @@ data class MigratePayload(
 
 @Serializable
 data class ConnectPayload(
-    val format: String = CONNECT_FORMAT,
+    val format: String = MigrationCode.CONNECT_FORMAT,
     val schema_version: Int = 1,
     val server_id: String,
     val name: String,
