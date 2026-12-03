@@ -1121,11 +1121,14 @@ class SessionDetailViewModel @Inject constructor(
     }
 
     /** 批v201 (R15 🟡): a UTF-16-unit clamp can end mid-surrogate; drop the trailing
-     *  lone surrogate so the server never stores a corrupt title. */
+     *  lone surrogate so the server never stores a corrupt title. R17 P3#5 (批v183
+     *  审查): only a HIGH surrogate can be left hanging by take() — a trailing LOW
+     *  is always the legal second half of a complete pair, and dropping it would
+     *  itself corrupt the title. */
     private fun sanitizeTitle(raw: String): String {
         if (raw.isEmpty()) return raw
         val last = raw.last()
-        return if (last.isHighSurrogate() || last.isLowSurrogate()) raw.dropLast(1) else raw
+        return if (last.isHighSurrogate()) raw.dropLast(1) else raw
     }
 
     /** Persist the composer's project picks for a just-created session. */
@@ -2216,18 +2219,21 @@ class SessionDetailViewModel @Inject constructor(
             // Let the post-turn reconcile settle before starting a new turn.
             delay(QUEUE_FLUSH_LEAD_MS)
             var attempt = 0
+            // 批v201 (R15 🟡5) / R17 P2#1 (批v183 审查): one id per queued head,
+            // reused across this flush job's retries — a prompt that actually
+            // landed server-side but whose response was lost is deduped on the
+            // retry instead of double-sending. It was minted INSIDE the loop
+            // before: every FAILED backoff round fabricated a fresh UUID, so the
+            // server's clientMessageId dedup never fired. (BUSY exits the job:
+            // the server never accepted, so the next job mints a fresh id for
+            // the same head; the gate replay below reuses this head's id too.)
+            val headMessageId = UUID.randomUUID().toString()
             while (true) {
                 if (_ui.value.isInFlight) return@launch
                 // A fork in flight re-points the session row; hold the queue until
                 // it lands (the reload flushes again on the new session).
                 if (_ui.value.forking) return@launch
                 val head = _ui.value.queue.firstOrNull() ?: return@launch
-                // 批v201 (R15 🟡5): one id per queued head, reused across this
-                // flush job's retries — a prompt that actually landed server-side
-                // but whose response was lost is deduped on the retry instead of
-                // double-sending. (BUSY exits the job: the server never accepted,
-                // so the next job mints a fresh id for the same head.)
-                val headMessageId = UUID.randomUUID().toString()
                 // 批v165 review R1 (P1): the flush used to bypass send()'s
                 // delegation gate entirely — an @-mention draft queued while a
                 // turn ran would flush as inert text, the exact silent failure
@@ -2250,7 +2256,7 @@ class SessionDetailViewModel @Inject constructor(
                             val cc = client
                             if (cid != null && cc != null) {
                                 viewModelScope.launch {
-                                    if (sendQueued(cc, cid, head.text, UUID.randomUUID().toString()) == SendOutcome.SENT) {
+                                    if (sendQueued(cc, cid, head.text, headMessageId) == SendOutcome.SENT) {
                                         removeQueued(head.id)
                                     }
                                     // BUSY/FAILED: leave the row queued —
@@ -2329,27 +2335,62 @@ class SessionDetailViewModel @Inject constructor(
             )
         }
         return try {
-            val conn = connectionId ?: run {
-                val info = runCatching { c.findConnection(conversation, externalId, agent) }.getOrNull()
-                    ?: return rollbackQueuedSend(SendOutcome.FAILED, userTurn.id)
-                connectionId = info.connectionId
-                info.connectionId
+            // R17 P2#2 (批v183 审查): this used to be `findConnection() ?: FAIL` —
+            // no fresh-connection fallback, so on a session with no reusable
+            // connection (fresh app start, server restart) every queued head
+            // burned all 3 attempts on the same dead path and the queue wedged
+            // until the user sent manually. Mirror the composer path:
+            // [resolveConnection] already falls through to connectWithPreferences.
+            val conn = resolveConnection(c)
+            try {
+                openStream(conn)
+                c.prompt(
+                    connectionId = conn,
+                    blocks = listOf(PromptInputBlock.Text(text)),
+                    folderId = folder?.id,
+                    conversationId = conversation,
+                    clientMessageId = clientMessageId,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Same stale-retry contract as runSend: a reused id the server
+                // has dropped (or an attach it rejected) can't carry the prompt —
+                // drop it, connect fresh, retry ONCE. A second failure falls
+                // through to the outer catch (rollback; the row stays queued).
+                if (e is StreamAttachFailed || (e is ApiError && e.isStaleConnection)) {
+                    closeStream()
+                    connectionId = null
+                    val fresh = connectWithPreferences(c)
+                    connectionId = fresh
+                    openStream(fresh)
+                    c.prompt(
+                        connectionId = fresh,
+                        blocks = listOf(PromptInputBlock.Text(text)),
+                        folderId = folder?.id,
+                        conversationId = conversation,
+                        clientMessageId = clientMessageId,
+                    )
+                } else throw e
             }
-            openStream(conn)
-            c.prompt(
-                connectionId = conn,
-                blocks = listOf(PromptInputBlock.Text(text)),
-                folderId = folder?.id,
-                conversationId = conversation,
-                clientMessageId = clientMessageId,
-            )
             SendOutcome.SENT
         } catch (e: CancellationException) {
+            // R17 P3#6: undo the attach even on cancellation — fork() cancels this
+            // job and then resets the state itself, but any future cancel-caller
+            // would inherit a zombie isInFlight and the flush loop would bail on
+            // it forever. The rollback guards on the builder identity, so a
+            // cancelled unwind after fork's own reset is a no-op.
+            rollbackQueuedSend(SendOutcome.FAILED, userTurn.id, builder)
             throw e
         } catch (e: ApiError.TurnInProgress) {
-            rollbackQueuedSend(SendOutcome.BUSY, userTurn.id)
+            rollbackQueuedSend(SendOutcome.BUSY, userTurn.id, builder)
+            // R17 P2#3: runSend adopts the server's running turn on BUSY
+            // (discard + reattach); the flush used to only roll back — the live
+            // turn went invisible, its TurnComplete hit finalizeTurn's empty
+            // guard, and neither the stream nor the next flush hook ever fired.
+            reattachIfLive()
         } catch (e: Exception) {
-            rollbackQueuedSend(SendOutcome.FAILED, userTurn.id)
+            rollbackQueuedSend(SendOutcome.FAILED, userTurn.id, builder)
         }
     }
 
@@ -2358,17 +2399,35 @@ class SessionDetailViewModel @Inject constructor(
      *  visual, so leaving the optimistic bubble up would display it twice, and
      *  leaving isInFlight up would deadlock the flush loop. (A FAILED prompt may
      *  still have landed server-side; the shared [clientMessageId] dedupes the
-     *  retry, and reconcileAfterTurn refreshes `turns` if a reply does come.) */
-    private fun rollbackQueuedSend(outcome: SendOutcome, pendingTurnId: String): SendOutcome {
-        liveBuilder = null
+     *  retry, and reconcileAfterTurn refreshes `turns` if a reply does come.)
+     *
+     *  R17 P2#4 (批v183 审查): identity-guarded like the rest of the file
+     *  (reconcileAfterTurn's `liveBuilder !== builder` checks) — between the
+     *  attach and this rollback a WS error can clear in-flight and the user can
+     *  send again from the composer; that newer turn's live slot must not be
+     *  clobbered by the flush's failure. Its own pending bubble is still
+     *  removed (id-filtered), ours only when we still own the slot. */
+    private fun rollbackQueuedSend(
+        outcome: SendOutcome,
+        pendingTurnId: String,
+        attachedBuilder: LiveTurnBuilder,
+    ): SendOutcome {
+        val ownsLive = liveBuilder === attachedBuilder
+        if (ownsLive) {
+            liveBuilder = null
+            // R17 P3#8: the stream this send opened is orphaned once the prompt
+            // failed — same as discardOptimistic, close it (reattachIfLive on
+            // the BUSY path reopens its own).
+            closeStream()
+        }
         _ui.update {
             it.copy(
                 pendingUserTurns = it.pendingUserTurns.filterNot { t -> t.id == pendingTurnId },
-                live = null,
-                liveFromReattach = false,
-                isInFlight = false,
-                runStartedAt = null,
-                sendStatus = null,
+                live = if (ownsLive) null else it.live,
+                liveFromReattach = if (ownsLive) false else it.liveFromReattach,
+                isInFlight = if (ownsLive) false else it.isInFlight,
+                runStartedAt = if (ownsLive) null else it.runStartedAt,
+                sendStatus = if (ownsLive) null else it.sendStatus,
             )
         }
         return outcome
@@ -3924,6 +3983,15 @@ class SessionDetailViewModel @Inject constructor(
                 val file = download.getOrNull()
                 if (file == null || file.length() == 0L) {
                     showNotice(download.exceptionOrNull()?.displayMessage() ?: appContext.getString(R.string.files_read_failed))
+                    // R18 P2#1 (批v183 审查): the notice renders UNDER the full-
+                    // screen preview dialog (its own window), and the dialog's
+                    // no-bytes-yet branch is a bare spinner — the user would be
+                    // trapped on "Loading…" with the error invisible. Close this
+                    // still-empty preview so the dialog exits and the notice lands.
+                    _ui.update { state ->
+                        val opened = state.docPreview
+                        if (opened != null && opened.path == path && opened.pdfFile == null) state.copy(docPreview = null) else state
+                    }
                     return@launch
                 }
                 // The dialog may have been dismissed (or another doc opened) meanwhile.
