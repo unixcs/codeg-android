@@ -457,210 +457,215 @@
 **112** **Group:** `com.google.guava` **Name:** `listenablefuture` **Version:** `1.0`
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**113** **Group:** `com.squareup.okhttp3` **Name:** `okhttp` **Version:** `4.12.0`
+**113** **Group:** `com.google.zxing` **Name:** `core` **Version:** `3.5.3`
+> - **Manifest Project URL**: [https://github.com/zxing/zxing/core](https://github.com/zxing/zxing/core)
+> - **Manifest License**: [https://www.apache.org/licenses/LICENSE-2.0.txt](The Apache Software License, Version 2.0)
+> - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
+
+**114** **Group:** `com.squareup.okhttp3` **Name:** `okhttp` **Version:** `4.12.0`
 > - **POM Project URL**: [https://square.github.io/okhttp/](https://square.github.io/okhttp/)
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 > - **Embedded license files**: [okhttp-4.12.0.jar/okhttp3/internal/publicsuffix/NOTICE](okhttp-4.12.0.jar/okhttp3/internal/publicsuffix/NOTICE)
 
-**114** **Group:** `com.squareup.okhttp3` **Name:** `okhttp-sse` **Version:** `4.12.0`
+**115** **Group:** `com.squareup.okhttp3` **Name:** `okhttp-sse` **Version:** `4.12.0`
 > - **POM Project URL**: [https://square.github.io/okhttp/](https://square.github.io/okhttp/)
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**115** **Group:** `com.squareup.okio` **Name:** `okio` **Version:** `3.9.1`
+**116** **Group:** `com.squareup.okio` **Name:** `okio` **Version:** `3.9.1`
 > - **POM Project URL**: [https://github.com/square/okio/](https://github.com/square/okio/)
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**116** **Group:** `com.squareup.okio` **Name:** `okio-jvm` **Version:** `3.9.1`
+**117** **Group:** `com.squareup.okio` **Name:** `okio-jvm` **Version:** `3.9.1`
 > - **POM Project URL**: [https://github.com/square/okio/](https://github.com/square/okio/)
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**117** **Group:** `io.ktor` **Name:** `ktor-client-content-negotiation` **Version:** `3.0.3`
+**118** **Group:** `io.ktor` **Name:** `ktor-client-content-negotiation` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**118** **Group:** `io.ktor` **Name:** `ktor-client-content-negotiation-jvm` **Version:** `3.0.3`
+**119** **Group:** `io.ktor` **Name:** `ktor-client-content-negotiation-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**119** **Group:** `io.ktor` **Name:** `ktor-client-core` **Version:** `3.0.3`
+**120** **Group:** `io.ktor` **Name:** `ktor-client-core` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**120** **Group:** `io.ktor` **Name:** `ktor-client-core-jvm` **Version:** `3.0.3`
+**121** **Group:** `io.ktor` **Name:** `ktor-client-core-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**121** **Group:** `io.ktor` **Name:** `ktor-client-logging` **Version:** `3.0.3`
+**122** **Group:** `io.ktor` **Name:** `ktor-client-logging` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**122** **Group:** `io.ktor` **Name:** `ktor-client-logging-jvm` **Version:** `3.0.3`
+**123** **Group:** `io.ktor` **Name:** `ktor-client-logging-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**123** **Group:** `io.ktor` **Name:** `ktor-client-okhttp` **Version:** `3.0.3`
+**124** **Group:** `io.ktor` **Name:** `ktor-client-okhttp` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**124** **Group:** `io.ktor` **Name:** `ktor-client-okhttp-jvm` **Version:** `3.0.3`
+**125** **Group:** `io.ktor` **Name:** `ktor-client-okhttp-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**125** **Group:** `io.ktor` **Name:** `ktor-client-websockets` **Version:** `3.0.3`
+**126** **Group:** `io.ktor` **Name:** `ktor-client-websockets` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**126** **Group:** `io.ktor` **Name:** `ktor-client-websockets-jvm` **Version:** `3.0.3`
+**127** **Group:** `io.ktor` **Name:** `ktor-client-websockets-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**127** **Group:** `io.ktor` **Name:** `ktor-events` **Version:** `3.0.3`
+**128** **Group:** `io.ktor` **Name:** `ktor-events` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**128** **Group:** `io.ktor` **Name:** `ktor-events-jvm` **Version:** `3.0.3`
+**129** **Group:** `io.ktor` **Name:** `ktor-events-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**129** **Group:** `io.ktor` **Name:** `ktor-http` **Version:** `3.0.3`
+**130** **Group:** `io.ktor` **Name:** `ktor-http` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**130** **Group:** `io.ktor` **Name:** `ktor-http-jvm` **Version:** `3.0.3`
+**131** **Group:** `io.ktor` **Name:** `ktor-http-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**131** **Group:** `io.ktor` **Name:** `ktor-io` **Version:** `3.0.3`
+**132** **Group:** `io.ktor` **Name:** `ktor-io` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**132** **Group:** `io.ktor` **Name:** `ktor-io-jvm` **Version:** `3.0.3`
+**133** **Group:** `io.ktor` **Name:** `ktor-io-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**133** **Group:** `io.ktor` **Name:** `ktor-serialization` **Version:** `3.0.3`
+**134** **Group:** `io.ktor` **Name:** `ktor-serialization` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**134** **Group:** `io.ktor` **Name:** `ktor-serialization-jvm` **Version:** `3.0.3`
+**135** **Group:** `io.ktor` **Name:** `ktor-serialization-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**135** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx` **Version:** `3.0.3`
+**136** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**136** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx-json` **Version:** `3.0.3`
+**137** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx-json` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**137** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx-json-jvm` **Version:** `3.0.3`
+**138** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx-json-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**138** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx-jvm` **Version:** `3.0.3`
+**139** **Group:** `io.ktor` **Name:** `ktor-serialization-kotlinx-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**139** **Group:** `io.ktor` **Name:** `ktor-sse` **Version:** `3.0.3`
+**140** **Group:** `io.ktor` **Name:** `ktor-sse` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**140** **Group:** `io.ktor` **Name:** `ktor-sse-jvm` **Version:** `3.0.3`
+**141** **Group:** `io.ktor` **Name:** `ktor-sse-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**141** **Group:** `io.ktor` **Name:** `ktor-utils` **Version:** `3.0.3`
+**142** **Group:** `io.ktor` **Name:** `ktor-utils` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**142** **Group:** `io.ktor` **Name:** `ktor-utils-jvm` **Version:** `3.0.3`
+**143** **Group:** `io.ktor` **Name:** `ktor-utils-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**143** **Group:** `io.ktor` **Name:** `ktor-websocket-serialization` **Version:** `3.0.3`
+**144** **Group:** `io.ktor` **Name:** `ktor-websocket-serialization` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**144** **Group:** `io.ktor` **Name:** `ktor-websocket-serialization-jvm` **Version:** `3.0.3`
+**145** **Group:** `io.ktor` **Name:** `ktor-websocket-serialization-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**145** **Group:** `io.ktor` **Name:** `ktor-websockets` **Version:** `3.0.3`
+**146** **Group:** `io.ktor` **Name:** `ktor-websockets` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**146** **Group:** `io.ktor` **Name:** `ktor-websockets-jvm` **Version:** `3.0.3`
+**147** **Group:** `io.ktor` **Name:** `ktor-websockets-jvm` **Version:** `3.0.3`
 > - **POM Project URL**: [https://github.com/ktorio/ktor](https://github.com/ktorio/ktor)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**147** **Group:** `jakarta.inject` **Name:** `jakarta.inject-api` **Version:** `2.0.1`
+**148** **Group:** `jakarta.inject` **Name:** `jakarta.inject-api` **Version:** `2.0.1`
 > - **Manifest Project URL**: [https://www.eclipse.org](https://www.eclipse.org)
 > - **POM Project URL**: [https://github.com/eclipse-ee4j/injection-api](https://github.com/eclipse-ee4j/injection-api)
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 > - **Embedded license files**: [jakarta.inject-api-2.0.1.jar/META-INF/LICENSE.txt](jakarta.inject-api-2.0.1.jar/META-INF/LICENSE.txt)
     - [jakarta.inject-api-2.0.1.jar/META-INF/NOTICE.md](jakarta.inject-api-2.0.1.jar/META-INF/NOTICE.md)
 
-**148** **Group:** `javax.inject` **Name:** `javax.inject` **Version:** `1`
+**149** **Group:** `javax.inject` **Name:** `javax.inject` **Version:** `1`
 > - **POM Project URL**: [http://code.google.com/p/atinject/](http://code.google.com/p/atinject/)
 > - **POM License**: The Apache Software License, Version 2.0 - [http://www.apache.org/licenses/LICENSE-2.0.txt](http://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**149** **Group:** `org.jetbrains` **Name:** `annotations` **Version:** `23.0.0`
+**150** **Group:** `org.jetbrains` **Name:** `annotations` **Version:** `23.0.0`
 > - **POM Project URL**: [https://github.com/JetBrains/java-annotations](https://github.com/JetBrains/java-annotations)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**150** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-android` **Version:** `1.9.0`
+**151** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-android` **Version:** `1.9.0`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**151** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-core` **Version:** `1.9.0`
+**152** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-core` **Version:** `1.9.0`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**152** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-core-jvm` **Version:** `1.9.0`
+**153** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-core-jvm` **Version:** `1.9.0`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**153** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-slf4j` **Version:** `1.9.0`
+**154** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-coroutines-slf4j` **Version:** `1.9.0`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**154** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-bytestring` **Version:** `0.5.4`
+**155** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-bytestring` **Version:** `0.5.4`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx-io](https://github.com/Kotlin/kotlinx-io)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**155** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-bytestring-jvm` **Version:** `0.5.4`
+**156** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-bytestring-jvm` **Version:** `0.5.4`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx-io](https://github.com/Kotlin/kotlinx-io)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**156** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-core` **Version:** `0.5.4`
+**157** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-core` **Version:** `0.5.4`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx-io](https://github.com/Kotlin/kotlinx-io)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**157** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-core-jvm` **Version:** `0.5.4`
+**158** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-io-core-jvm` **Version:** `0.5.4`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx-io](https://github.com/Kotlin/kotlinx-io)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**158** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-core` **Version:** `1.7.3`
+**159** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-core` **Version:** `1.7.3`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**159** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-core-jvm` **Version:** `1.7.3`
+**160** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-core-jvm` **Version:** `1.7.3`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**160** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json` **Version:** `1.7.3`
+**161** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json` **Version:** `1.7.3`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**161** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json-io` **Version:** `1.7.3`
+**162** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json-io` **Version:** `1.7.3`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**162** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json-io-jvm` **Version:** `1.7.3`
+**163** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json-io-jvm` **Version:** `1.7.3`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)
 
-**163** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json-jvm` **Version:** `1.7.3`
+**164** **Group:** `org.jetbrains.kotlinx` **Name:** `kotlinx-serialization-json-jvm` **Version:** `1.7.3`
 > - **POM Project URL**: [https://github.com/Kotlin/kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)
 > - **POM License**: The Apache Software License, Version 2.0 - [https://www.apache.org/licenses/LICENSE-2.0.txt](https://www.apache.org/licenses/LICENSE-2.0.txt)

@@ -1366,6 +1366,19 @@
             ]
         },
         {
+            "moduleName": "com.google.zxing:core",
+            "moduleVersion": "3.5.3",
+            "moduleUrls": [
+                "https://github.com/zxing/zxing/core"
+            ],
+            "moduleLicenses": [
+                {
+                    "moduleLicense": "The Apache Software License, Version 2.0",
+                    "moduleLicenseUrl": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                }
+            ]
+        },
+        {
             "moduleName": "com.squareup.okhttp3:okhttp",
             "moduleVersion": "4.12.0",
             "moduleUrls": [
