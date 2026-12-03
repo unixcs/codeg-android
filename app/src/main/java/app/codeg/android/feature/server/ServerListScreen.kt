@@ -74,7 +74,7 @@ fun ServerListScreen(
     // 批v174-M2: the scanned code rides only in composition state — like the
     // clipboard sync's ciphertext it must never ride the saved-instance Bundle.
     var pendingImportCode by remember { mutableStateOf<String?>(null) }
-    val scanImport = rememberMigrateScan { pendingImportCode = it }
+    val onScanImport = rememberMigrateScan { pendingImportCode = it }
     // 批v174-M3: per-server connect code display.
     var pendingConnectServerId by remember { mutableStateOf<String?>(null) }
 
