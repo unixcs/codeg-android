@@ -1,5 +1,6 @@
 package app.codeg.android.feature.tags
 
+import app.codeg.android.core.model.ConversationTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,7 +71,7 @@ class TagsLogicTest {
             id = 1,
             folderId = 0,
             agentType = app.codeg.android.core.model.AgentType.CLAUDE_CODE,
-            status = app.codeg.android.core.model.ConversationStatus.IDLE,
+            status = app.codeg.android.core.model.ConversationStatus.COMPLETED,
             createdAt = java.time.Instant.EPOCH,
             updatedAt = java.time.Instant.EPOCH,
             tagIds = listOf(1, 2),
