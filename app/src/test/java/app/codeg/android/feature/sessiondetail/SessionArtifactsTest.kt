@@ -336,6 +336,21 @@ class SessionArtifactsTest {
         assertTrue(SessionArtifacts.derive(turns, workingDir = "/w").isEmpty())
     }
 
+    /** URLs in assistant text must not leak in as doc artifacts — a link's
+     *  path slash is preceded by a word char (`example.com/a.pdf`), and the
+     *  lookbehind rejects word-char-preceded candidates, not just `://`. */
+    @Test
+    fun `urls in assistant text do not become artifacts`() {
+        val turns = listOf(
+            turn(
+                listOf(
+                    ContentBlock.Text("报告已上线：https://example.com/reports/a.pdf，备份在 https://example.com/docs/b.docx。"),
+                ),
+            ),
+        )
+        assertTrue(SessionArtifacts.derive(turns, workingDir = null).isEmpty())
+    }
+
     /** English shell verb works; the title-prefix shell identity resolves; and
      *  a URL in the same output must not leak in as a fake artifact. */
     @Test

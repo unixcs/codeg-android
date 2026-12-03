@@ -347,9 +347,11 @@ object SessionArtifacts {
      *  docx built inside a skill's own Bash, whose output never echoed the
      *  path). Absolute + office/pdf extensions only, URL-proofed via the
      *  lookbehind: prose mentions of relative paths or random code files are
-     *  far too noisy to trust. */
+     *  far too noisy to trust. The lookbehind rejects BOTH the scheme slashes
+     *  (`://`) AND a URL's path slash (`example.com/a.pdf` — the `/a.pdf`
+     *  candidate is preceded by a word char), so links can't leak in. */
     private val docAbsPath =
-        Regex("""(?<![:/])/[^\s"'`(){}\[\]!?,;:，。；：！？（）「」『』《》、]+\.(?:docx|doc|xlsx|xls|pptx|ppt|pdf)(?![.\w])""")
+        Regex("""(?<![:/\w])/[^\s"'`(){}\[\]!?,;:，。；：！？（）「」『』《》、]+\.(?:docx|doc|xlsx|xls|pptx|ppt|pdf)(?![.\w])""")
 
     private fun mineDocPaths(text: String?): List<String> {
         if (text.isNullOrEmpty()) return emptyList()
