@@ -61,7 +61,7 @@ ktor-client-websockets = { group = "io.ktor", name = "ktor-client-websockets", v
 ktor-client-logging = { group = "io.ktor", name = "ktor-client-logging", version.ref = "ktor" }
 
 # 批v174 QR migration
-ef-zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 # Test
 junit = { group = "junit", name = "junit", version.ref = "junit" }

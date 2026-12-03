@@ -1678,6 +1678,19 @@
     <string name="quick_save_err_generic">Save failed. Your text is kept — try again.</string>
     <string name="inbox_menu_save_md">Save as Markdown</string>
     <string name="ball_action_quick_save">Quick save (as Markdown)</string>
+    <!-- 批v174: QR migration — old phone shows, new phone scans (M2). -->
+    <string name="ball_action_migrate_qr">Show migration QR code</string>
+    <string name="migrate_qr_title">Migration QR code</string>
+    <string name="migrate_qr_summary">%1$d devices · %2$d inbox cards · %3$d settings</string>
+    <string name="migrate_qr_empty">Nothing to migrate yet — add a device or save an idea first.</string>
+    <string name="migrate_qr_countdown">Hides in %1$d s</string>
+    <string name="migrate_qr_auto_note">The code carries device tokens. It hides itself when the countdown ends — show it only to your own phone.</string>
+    <string name="migrate_qr_attachments_note">%1$d inbox attachments (images/files) stay on this phone — they are not part of the QR.</string>
+    <string name="migrate_qr_skipped_note">%1$d device(s) without a token were not included.</string>
+    <string name="migrate_qr_failed">Couldn\'t build the migration code. Try again.</string>
+    <string name="configsync_qr_title">QR migration (new phone)</string>
+    <string name="configsync_qr_desc">One code carries devices, inbox and appearance to a new phone — no passwords, no clipboard.</string>
+    <string name="configsync_qr_button">Show migration QR</string>
     <string name="workbench_quick_save">Save</string>
     <string name="workbench_card_toggle_hint">Show in the workbench quick row</string>
     <string name="dispatch_summary_title">Summary</string>

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -997,6 +998,72 @@ class AppSettingsStore @Inject constructor(
         val CLASSIC_LOOK = booleanPreferencesKey("classic_look")
         val PROJECT_CHIP_ORDER = stringPreferencesKey("project_chip_order")
         val PROJECT_CHIP_SORT_BY_COUNT = booleanPreferencesKey("project_chip_sort_by_count")
+
+        /** 批v174 QR migration whitelist — every preference that should follow the
+         *  user to a new phone. Order mirrors the key declarations above; a key
+         *  added without an entry here simply won't migrate (safe default). */
+        val SYNCABLE: List<SyncPref> = listOf(
+            // Strings
+            SyncPref.S("theme_mode", MODE),
+            SyncPref.S("accent_id", ACCENT),
+            SyncPref.S("home_tab_order", TAB_ORDER),
+            SyncPref.S("hidden_home_tabs", HIDDEN_TABS),
+            SyncPref.S("start_tab", START_TAB),
+            SyncPref.S("float_ball_size", FLOAT_BALL_SIZE),
+            SyncPref.S("light_surface_id", LIGHT_SURFACE_ID),
+            SyncPref.S("app_font_id", APP_FONT_ID),
+            SyncPref.S("workbench_quick_cards", WORKBENCH_QUICK_CARDS),
+            SyncPref.S("float_ball_pos", FLOAT_BALL_POS),
+            SyncPref.S("float_ball_bindings", FLOAT_BALL_BINDINGS),
+            SyncPref.S("inbox_new_idea_style", INBOX_NEW_IDEA_STYLE),
+            SyncPref.S("doc_share_mode", DOC_SHARE_MODE),
+            SyncPref.S("task_swipe_mode", TASK_SWIPE_MODE),
+            SyncPref.S("task_board_layout", TASK_BOARD_LAYOUT),
+            SyncPref.S("add_to_project_sort", ADD_TO_PROJECT_SORT),
+            SyncPref.S("file_sort_mode", FILE_SORT_MODE),
+            SyncPref.S("session_chip_mode", SESSION_CHIP_MODE),
+            SyncPref.S("session_swipe_left_action", SESSION_SWIPE_LEFT_ACTION),
+            SyncPref.S("session_swipe_right_action", SESSION_SWIPE_RIGHT_ACTION),
+            SyncPref.S("inbox_swipe_left_action", INBOX_SWIPE_LEFT_ACTION),
+            SyncPref.S("inbox_swipe_right_action", INBOX_SWIPE_RIGHT_ACTION),
+            SyncPref.S("project_chip_order", PROJECT_CHIP_ORDER),
+            // Booleans
+            SyncPref.B("devices_tab_enabled", DEVICES_TAB_ENABLED),
+            SyncPref.B("workbench_overview_expanded_default", WORKBENCH_OVERVIEW_DEFAULT),
+            SyncPref.B("workbench_attention_expanded_default", WORKBENCH_ATTENTION_DEFAULT),
+            SyncPref.B("activity_device_swipe", ACTIVITY_DEVICE_SWIPE),
+            SyncPref.B("float_ball_enabled", FLOAT_BALL_ENABLED),
+            SyncPref.B("task_autostart_default", TASK_AUTOSTART_DEFAULT),
+            SyncPref.B("notify_interactive_enabled", NOTIFY_INTERACTIVE_ENABLED),
+            SyncPref.B("notify_task_results", NOTIFY_TASK_RESULTS_ENABLED),
+            SyncPref.B("notify_task_heads_up", NOTIFY_TASK_HEADS_UP),
+            SyncPref.B("notify_turn_enabled", NOTIFY_TURN_ENABLED),
+            SyncPref.B("notify_device_events", NOTIFY_DEVICE_EVENTS_ENABLED),
+            SyncPref.B("keep_alive_enabled", KEEP_ALIVE_ENABLED),
+            SyncPref.B("share_assistant_messages", SHARE_ASSISTANT_MESSAGES),
+            SyncPref.B("file_sort_desc", FILE_SORT_DESC),
+            SyncPref.B("activity_unread_only", ACTIVITY_UNREAD_ONLY),
+            SyncPref.B("session_swipe_enabled", SESSION_SWIPE_ENABLED),
+            SyncPref.B("inbox_swipe_enabled", INBOX_SWIPE_ENABLED),
+            SyncPref.B("classic_look", CLASSIC_LOOK),
+            SyncPref.B("project_chip_sort_by_count", PROJECT_CHIP_SORT_BY_COUNT),
+            // Ints
+            SyncPref.I("float_ball_cycle_depth", FLOAT_BALL_CYCLE_DEPTH),
+            SyncPref.I("inbox_columns", INBOX_COLUMNS),
+            SyncPref.I("task_board_kanban_columns", TASK_BOARD_KANBAN_COLUMNS),
+            SyncPref.I("task_board_list_columns", TASK_BOARD_LIST_COLUMNS),
+            SyncPref.I("project_list_columns", PROJECT_LIST_COLUMNS),
+            SyncPref.I("add_to_project_columns", ADD_TO_PROJECT_COLUMNS),
+            SyncPref.I("device_chip_columns", DEVICE_CHIP_COLUMNS),
+            SyncPref.I("agent_options_model_columns", AGENT_OPTIONS_MODEL_COLUMNS),
+            SyncPref.I("agent_options_config_columns", AGENT_OPTIONS_CONFIG_COLUMNS),
+            SyncPref.I("activity_window_hours", ACTIVITY_WINDOW_HOURS),
+            // Floats (font scale)
+            SyncPref.F("font_scale", FONT_SCALE),
+            SyncPref.F("session_font_scale", SESSION_FONT_SCALE),
+            SyncPref.F("inbox_font_scale", INBOX_FONT_SCALE),
+            SyncPref.F("taskhub_font_scale", TASKHUB_FONT_SCALE),
+        )
     }
 }
 

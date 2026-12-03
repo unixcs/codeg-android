@@ -99,6 +99,7 @@ import app.codeg.android.feature.quick.QuickActionViewModel
 import app.codeg.android.feature.quick.QuickIdeaSheet
 import app.codeg.android.feature.quick.QuickNewSessionSheet
 import app.codeg.android.feature.quick.QuickSaveSheet
+import app.codeg.android.feature.settings.MigrateQrScreen
 import app.codeg.android.feature.quick.QuickTaskSheet
 import app.codeg.android.feature.quick.RecentSessionPickerSheet
 import app.codeg.android.feature.search.SearchScreen
@@ -431,6 +432,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // 批v172 D7: the quick-save-to-markdown sheet (ball + workbench card +
     // inbox long-press hosts it separately for prefilled ideas).
     var showQuickSave by rememberSaveable { mutableStateOf(false) }
+    // 批v174: the migration QR (ball action + config-sync page entry). Its
+    // Dialog is a separate window, so it joins closeQuickSheets' one-sheet-
+    // at-a-time mutex like the five quick sheets.
+    var showMigrateQr by rememberSaveable { mutableStateOf(false) }
     // 每次打开快照一个 token：派发/保存的完成回调可能在 sheet 被关掉、又被重新
     // 打开之后才迟到（VM 协程持有旧闭包）。旧 token 与当前不一致时只弹回执，
     // 不关掉用户刚打开的新 sheet。两个 sheet 分开计数——共用计数器时后开的会
@@ -1126,6 +1131,7 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         showQuickHandoff = false
         showQuickNewSession = false
         showQuickSave = false
+        showMigrateQr = false
     }
 
     val onBallAction: (String) -> Unit = { id ->
@@ -1147,6 +1153,8 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
             // 批v172 D7: quick-save is sheet-hosted like the other quick-center
             // actions; own VM (no host-B contention), still one sheet at a time.
             "quickSave" -> { closeQuickSheets(); showQuickSave = true }
+            // 批v174: the QR migration screen — one code for the new phone.
+            "migrateQr" -> { closeQuickSheets(); showMigrateQr = true }
             // 批v152: Chats is a tab again — the ball entry goes through enterTab
             // (All-devices on entry); folders/search stay pushes. 批v160: the ball
             // is free navigation — never records, clears any pending return.
@@ -1961,6 +1969,11 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         // → <标题>.md on the device. The VM here resolves to the activity scope
         // (InboxScreen's host gets its own back-entry-scoped instance); the
         // closeQuickSheets() closures keep it exclusive with the other sheets.
+        // 批v174: the migration QR — a Dialog composable (its own window), so
+        // placing it here just piggybacks on the shell's composition.
+        if (showMigrateQr) {
+            MigrateQrScreen(onDismiss = { showMigrateQr = false })
+        }
         if (showQuickSave) {
             QuickSaveSheet(onDismiss = { showQuickSave = false })
         }

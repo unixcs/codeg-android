@@ -46,6 +46,8 @@ fun ConfigSyncContent(viewModel: ConfigSyncViewModel) {
     val context = LocalContext.current
     var showExportDialog by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    // 批v174: the QR migration dialog (own window; hiltViewModel inside).
+    var showMigrateQr by rememberSaveable { mutableStateOf(false) }
     // Servers skipped at export time (no token); shown in the copied dialog.
     var exportSkipped by rememberSaveable { mutableStateOf(0) }
     // Fresh state on entry: a stale exportText would drop the dialog into the
@@ -77,6 +79,21 @@ fun ConfigSyncContent(viewModel: ConfigSyncViewModel) {
                 )
                 TextButton(onClick = { showExportDialog = true }) {
                     Text(stringResource(R.string.configsync_export_button))
+                }
+            }
+        }
+        // 批v174: the QR migration card — the same data as export/import, but
+        // one code for the whole handoff instead of a clipboard round-trip.
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.configsync_qr_title), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(R.string.configsync_qr_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CodegTheme.colors.textSecondary,
+                )
+                TextButton(onClick = { showMigrateQr = true }) {
+                    Text(stringResource(R.string.configsync_qr_button))
                 }
             }
         }
@@ -119,6 +136,9 @@ fun ConfigSyncContent(viewModel: ConfigSyncViewModel) {
             copied = ui.exportText != null,
             skipped = exportSkipped,
         )
+    }
+    if (showMigrateQr) {
+        MigrateQrScreen(onDismiss = { showMigrateQr = false })
     }
     if (showImportDialog) {
         ImportDialog(

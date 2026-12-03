@@ -46,7 +46,7 @@ data class MigrateIdea(
     val updated_at: Long = 0,
     val source_server_id: String? = null,
     val source_project_id: Int? = null,
-    val source_session_id: Int? = null,
+    val source_session_id: String? = null,
 )
 
 @Serializable

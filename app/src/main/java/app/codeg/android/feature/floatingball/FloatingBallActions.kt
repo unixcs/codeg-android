@@ -77,6 +77,9 @@ object FloatingBallCatalog {
         // left/right each walk SessionSwipeAction.RING (含 none) one step.
         "cycleSwipeLeft" to R.string.ball_action_cycle_swipe_left,
         "cycleSwipeRight" to R.string.ball_action_cycle_swipe_right,
+        // 批v174: QR migration handoff (old phone → new phone). No default
+        // binding (批v150 growth policy) — the user opts in via ball settings.
+        "migrateQr" to R.string.ball_action_migrate_qr,
     )
 
     val ACTION_IDS = ACTIONS.map { it.first }.toSet()

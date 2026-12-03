@@ -338,7 +338,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
 
     // --- QR: migration/connect code generation (批v174; scanning = embedded lib in M2) ---
-    implementation(libs.ef.zxing.core)
+    implementation(libs.zxing.core)
 
     // --- Unit tests (JVM, no device) ---
     testImplementation(libs.junit)

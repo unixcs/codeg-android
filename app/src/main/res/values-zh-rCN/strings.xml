@@ -1661,6 +1661,19 @@
     <string name="quick_save_err_generic">保存失败，内容已保留，可重试。</string>
     <string name="inbox_menu_save_md">保存为 Markdown</string>
     <string name="ball_action_quick_save">快速保存（存为 .md）</string>
+    <!-- 批v174: 扫码换机——老机出码，新机扫码（M2）。 -->
+    <string name="ball_action_migrate_qr">出示迁移二维码</string>
+    <string name="migrate_qr_title">迁移二维码</string>
+    <string name="migrate_qr_summary">%1$d 台设备 · %2$d 条收件箱 · %3$d 项设置</string>
+    <string name="migrate_qr_empty">还没有可迁移的内容——先添加设备或收藏一条想法。</string>
+    <string name="migrate_qr_countdown">%1$d 秒后自动隐藏</string>
+    <string name="migrate_qr_auto_note">二维码内含设备令牌，倒计时结束自动隐藏——只出示给你自己的手机。</string>
+    <string name="migrate_qr_attachments_note">收件箱里的 %1$d 个附件（图片/文件）保留在本机，不随二维码迁移。</string>
+    <string name="migrate_qr_skipped_note">%1$d 台未配置 Token 的设备未包含在内。</string>
+    <string name="migrate_qr_failed">生成迁移码失败，请重试。</string>
+    <string name="configsync_qr_title">扫码迁移（换新手机）</string>
+    <string name="configsync_qr_desc">一张码带走设备、收件箱与外观设置——无需密码、不经剪贴板。</string>
+    <string name="configsync_qr_button">出示迁移二维码</string>
     <string name="workbench_quick_save">保存</string>
     <string name="workbench_card_toggle_hint">显示在工作台快捷行</string>
     <string name="dispatch_summary_title">派发摘要</string>
