@@ -157,23 +157,50 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Extract the changelog section for this tag
+        id: changelog
+        shell: bash
+        run: |
+          # CHANGELOG.md carries one "## <tag>" section per release; the matched
+          # section becomes the release notes. A tag without its own section (a
+          # hotfix, say) falls back to the auto-generated commit list.
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v header="## $GITHUB_REF_NAME" '
+            $0 == header { inside = 1; next }
+            inside && /^## / { exit }
+            inside { print }
+          ' CHANGELOG.md > "$notes"
+          if [[ -s "$notes" ]] && grep -qv '^[[:space:]]*$' "$notes"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "file=$notes" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Prepare draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_FOUND: ${{ steps.changelog.outputs.found }}
+          NOTES_FILE: ${{ steps.changelog.outputs.file }}
         run: |
+          notes_args=(--generate-notes)
+          if [[ "$NOTES_FOUND" == "true" && -s "$NOTES_FILE" ]]; then
+            notes_args=(--notes-file "$NOTES_FILE")
+          fi
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
               --draft \
-              --title "Codeg for Android $GITHUB_REF_NAME"
+              --title "Codeg for Android $GITHUB_REF_NAME" \
+              "${notes_args[@]}"
           else
             gh release create "$GITHUB_REF_NAME" \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
               --draft \
               --title "Codeg for Android $GITHUB_REF_NAME" \
-              --generate-notes
+              "${notes_args[@]}"
           fi
 
       - name: Upload GitHub Release assets
