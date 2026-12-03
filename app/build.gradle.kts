@@ -339,6 +339,7 @@ dependencies {
 
     // --- QR: migration/connect code generation (批v174; scanning = embedded lib in M2) ---
     implementation(libs.zxing.core)
+    implementation(libs.zxing.android.embedded)
 
     // --- Unit tests (JVM, no device) ---
     testImplementation(libs.junit)

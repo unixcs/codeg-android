@@ -1671,6 +1671,16 @@
     <string name="migrate_qr_attachments_note">收件箱里的 %1$d 个附件（图片/文件）保留在本机，不随二维码迁移。</string>
     <string name="migrate_qr_skipped_note">%1$d 台未配置 Token 的设备未包含在内。</string>
     <string name="migrate_qr_failed">生成迁移码失败，请重试。</string>
+    <!-- 批v174-M2: scan side (new phone) -->
+    <string name="migrate_scan_button">扫码导入</string>
+    <string name="migrate_scan_prompt">对准旧手机上的迁移二维码</string>
+    <string name="migrate_import_title">扫码导入</string>
+    <string name="migrate_import_failed">导入失败：不是有效的迁移码。</string>
+    <string name="migrate_import_attachments_note">已导入 %1$d 张收件箱卡片（附件/图片留在旧手机，无法随二维码迁移）。</string>
+    <string name="migrate_import_result">已导入 %1$d 台设备 · %2$d 条收件箱 · %3$d 项设置</string>
+    <string name="migrate_import_write_failed">导入中止：已写入 %1$d 台设备后失败，其余未导入；请重新检查失败设备的 Token。</string>
+    <string name="migrate_import_ideas_kept">%1$d 张本机已有的收件箱卡片保持不变。</string>
+    <string name="migrate_import_overwrote_selected">注意：当前选中设备的配置已被导入覆盖。</string>
     <string name="configsync_qr_title">扫码迁移（换新手机）</string>
     <string name="configsync_qr_desc">一张码带走设备、收件箱与外观设置——无需密码、不经剪贴板。</string>
     <string name="configsync_qr_button">出示迁移二维码</string>

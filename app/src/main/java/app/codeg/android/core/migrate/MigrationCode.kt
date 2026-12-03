@@ -118,7 +118,10 @@ object MigrationCode {
         CONNECT_PREFIX + b64url.encodeToString(json.encodeToString(ConnectPayload.serializer(), payload).toByteArray(Charsets.UTF_8))
 
     fun decodeConnect(code: String): ConnectPayload {
-        val raw = bodyAfterPrefix(code, CONNECT_PREFIX).let { b64urlDecode.decode(it) }.decodeToString()
+        // bodyAfterPrefix already base64url-decodes (connect codes are not
+        // compressed — a second decode here would feed raw JSON bytes into the
+        // b64 alphabet and throw on the first `{`).
+        val raw = bodyAfterPrefix(code, CONNECT_PREFIX).decodeToString()
         val payload = json.decodeFromString(ConnectPayload.serializer(), raw)
         require(payload.format == CONNECT_FORMAT) { "wrong format: ${payload.format}" }
         return payload

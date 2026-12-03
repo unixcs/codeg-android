@@ -1688,6 +1688,16 @@
     <string name="migrate_qr_attachments_note">%1$d inbox attachments (images/files) stay on this phone — they are not part of the QR.</string>
     <string name="migrate_qr_skipped_note">%1$d device(s) without a token were not included.</string>
     <string name="migrate_qr_failed">Couldn\'t build the migration code. Try again.</string>
+    <!-- 批v174-M2: scan side (new phone) -->
+    <string name="migrate_scan_button">Scan to Import</string>
+    <string name="migrate_scan_prompt">Point the camera at the QR code on your old phone</string>
+    <string name="migrate_import_title">Scan to Import</string>
+    <string name="migrate_import_failed">Import failed: not a valid migration code.</string>
+    <string name="migrate_import_attachments_note">%1$d inbox cards were imported without their attachments (images/files stay on the old phone — they can\'t travel in a QR).</string>
+    <string name="migrate_import_result">Imported %1$d devices · %2$d inbox cards · %3$d settings</string>
+    <string name="migrate_import_write_failed">Import stopped after %1$d devices were written — the rest were not imported; re-check the failed device\'s token.</string>
+    <string name="migrate_import_ideas_kept">%1$d inbox cards already on this device were kept as-is.</string>
+    <string name="migrate_import_overwrote_selected">Note: the currently selected device\'s config was overwritten by the import.</string>
     <string name="configsync_qr_title">QR migration (new phone)</string>
     <string name="configsync_qr_desc">One code carries devices, inbox and appearance to a new phone — no passwords, no clipboard.</string>
     <string name="configsync_qr_button">Show migration QR</string>

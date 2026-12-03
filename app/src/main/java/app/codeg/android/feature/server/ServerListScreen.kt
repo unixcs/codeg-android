@@ -21,7 +21,10 @@ import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +52,8 @@ import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.designsystem.component.EmptyState
 import app.codeg.android.core.designsystem.component.GlassRow
 import app.codeg.android.core.designsystem.theme.CodegTheme
+import app.codeg.android.feature.settings.MigrateImportScreen
+import app.codeg.android.feature.settings.rememberMigrateScan
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,6 +70,10 @@ fun ServerListScreen(
 ) {
     val colors = CodegTheme.colors
     var pendingDelete by remember { mutableStateOf<ServerProfile?>(null) }
+    // 批v174-M2: the scanned code rides only in composition state — like the
+    // clipboard sync's ciphertext it must never ride the saved-instance Bundle.
+    var pendingImportCode by remember { mutableStateOf<String?>(null) }
+    val scanImport = rememberMigrateScan { pendingImportCode = it }
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -93,14 +102,33 @@ fun ServerListScreen(
         },
     ) { padding ->
         if (servers.isEmpty()) {
-            EmptyState(
-                icon = Icons.Rounded.Dns,
-                title = stringResource(R.string.servers_title),
-                message = stringResource(R.string.onboarding_footnote),
-                actionLabel = stringResource(R.string.server_add),
-                onAction = onAdd,
-                modifier = Modifier.padding(padding),
-            )
+            // 批v174-M2: an emptied device list gets the same primary path a new
+            // install does — scan the old phone's migration code; manual add
+            // stays the ghost action. Centered to match the onboarding screen.
+            Column(
+                modifier = Modifier.padding(padding).fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                EmptyState(
+                    icon = Icons.Rounded.Dns,
+                    title = stringResource(R.string.servers_title),
+                    message = stringResource(R.string.onboarding_footnote),
+                )
+                Button(
+                    onClick = onScanImport,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.QrCode2, contentDescription = null)
+                    Text(stringResource(R.string.migrate_scan_button), modifier = Modifier.padding(start = 8.dp))
+                }
+                TextButton(onClick = onAdd) {
+                    Text(stringResource(R.string.server_add))
+                }
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
@@ -144,6 +172,10 @@ fun ServerListScreen(
                 }
             },
         )
+    }
+
+    pendingImportCode?.let { code ->
+        MigrateImportScreen(code = code, onDismiss = { pendingImportCode = null })
     }
 }
 

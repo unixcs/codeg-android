@@ -18,6 +18,14 @@
       (START_STICKY can't help — the whole process is gone). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 批v174-M2: QR scan for the device-migration/connect code. The runtime
+      request is handled inside zxing-android-embedded's CaptureManager; the
+      feature stays optional so camera-less devices still install. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+
     <application
         android:name=".CodegApplication"
         android:allowBackup="false"

@@ -26,6 +26,8 @@ androidxTestJunit = "1.2.1"
 espresso = "3.6.1"
 # 批v174: QR generation for the migration/connect code (scanning uses zxing-android-embedded in M2)
 zxing = "3.5.3"
+# 批v174-M2: QR scanning for the migration/connect code (generation uses bare zxing-core)
+zxingEmbedded = "4.3.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -62,6 +64,7 @@ ktor-client-logging = { group = "io.ktor", name = "ktor-client-logging", version
 
 # 批v174 QR migration
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
+zxing-android-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 
 # Test
 junit = { group = "junit", name = "junit", version.ref = "junit" }
