@@ -52,7 +52,8 @@ import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.designsystem.component.EmptyState
 import app.codeg.android.core.designsystem.component.GlassRow
 import app.codeg.android.core.designsystem.theme.CodegTheme
-import app.codeg.android.feature.settings.MigrateImportScreen
+import app.codeg.android.feature.settings.ConnectQrScreen
+import app.codeg.android.feature.settings.MigrateScanDialog
 import app.codeg.android.feature.settings.rememberMigrateScan
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +75,8 @@ fun ServerListScreen(
     // clipboard sync's ciphertext it must never ride the saved-instance Bundle.
     var pendingImportCode by remember { mutableStateOf<String?>(null) }
     val scanImport = rememberMigrateScan { pendingImportCode = it }
+    // 批v174-M3: per-server connect code display.
+    var pendingConnectServerId by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -149,6 +152,7 @@ fun ServerListScreen(
                         onDelete = { pendingDelete = profile },
                         onToggleVisible = { onToggleVisible(profile.id, !profile.visible) },
                         onToggleIncludeInAll = { onToggleIncludeInAll(profile.id, !profile.includeInAll) },
+                        onShowConnectCode = { pendingConnectServerId = profile.id },
                     )
                 }
             }
@@ -175,7 +179,11 @@ fun ServerListScreen(
     }
 
     pendingImportCode?.let { code ->
-        MigrateImportScreen(code = code, onDismiss = { pendingImportCode = null })
+        MigrateScanDialog(code = code, onDismiss = { pendingImportCode = null })
+    }
+
+    pendingConnectServerId?.let { id ->
+        ConnectQrScreen(serverId = id, onDismiss = { pendingConnectServerId = null })
     }
 }
 
@@ -188,6 +196,7 @@ private fun ServerRow(
     onDelete: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleIncludeInAll: () -> Unit,
+    onShowConnectCode: () -> Unit,
 ) {
     val colors = CodegTheme.colors
     var menuOpen by remember { mutableStateOf(false) }
@@ -255,6 +264,11 @@ private fun ServerRow(
                     },
                     leadingIcon = { Icon(Icons.Rounded.FilterAlt, contentDescription = null) },
                     onClick = { menuOpen = false; onToggleIncludeInAll() },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.server_connect_qr)) },
+                    leadingIcon = { Icon(Icons.Rounded.QrCode2, contentDescription = null) },
+                    onClick = { menuOpen = false; onShowConnectCode() },
                 )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.server_edit)) },

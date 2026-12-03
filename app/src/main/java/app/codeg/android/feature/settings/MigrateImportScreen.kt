@@ -319,6 +319,192 @@ fun MigrateImportScreen(
     }
 }
 
+/**
+ * Routes a scanned code by its scheme: `codeg-migrate://v2` → the full
+ * migration import, `codeg-connect://v1` → single-server connect, anything
+ * else → the migration flow (its decode error is the generic guard — there is
+ * no clipboard password layer on QR codes; format validation IS the guard).
+ */
+@Composable
+fun MigrateScanDialog(code: String, onDismiss: () -> Unit) {
+    if (code.startsWith(MigrationCode.CONNECT_PREFIX)) {
+        ConnectImportScreen(code = code, onDismiss = onDismiss)
+    } else {
+        MigrateImportScreen(code = code, onDismiss = onDismiss)
+    }
+}
+
+/**
+ * 批v174-M3: scan side of the per-server connect code — adds exactly one
+ * device (name + URL + token). No inbox/settings ride this code, so the flow
+ * is a single confirm row instead of the migration preview.
+ */
+@HiltViewModel
+class ConnectImportViewModel @Inject constructor(
+    private val repository: ServerRepository,
+) : ViewModel() {
+
+    data class Preview(
+        val payload: app.codeg.android.core.migrate.ConnectPayload,
+        val existsLocally: Boolean,
+        val localName: String?,
+    )
+
+    data class Ui(
+        val decoding: Boolean = false,
+        val decodeFailed: Boolean = false,
+        val preview: Preview? = null,
+        val applying: Boolean = false,
+        val appliedName: String? = null,
+        val writeFailed: Boolean = false,
+    )
+
+    private val _ui = MutableStateFlow(Ui())
+    val ui = _ui.asStateFlow()
+
+    fun preview(code: String) {
+        if (_ui.value.decoding || _ui.value.applying) return
+        _ui.value = Ui(decoding = true)
+        viewModelScope.launch {
+            try {
+                val parsed = withContext(Dispatchers.Default) {
+                    val p = MigrationCode.decodeConnect(code)
+                    // Same door as every other import path (R14 class): the id
+                    // lands in the editor nav route, so charset is enforced;
+                    // URL normalized + scheme-checked.
+                    val idPattern = Regex("[A-Za-z0-9._-]{1,64}")
+                    require(p.server_id.isNotBlank() && p.base_url.isNotBlank() && p.token.isNotBlank()) { "缺少必要字段" }
+                    require(idPattern.matches(p.server_id)) { "server_id 含非法字符" }
+                    require(p.name.length <= 64) { "设备名过长" }
+                    val url = CodegClient.normalizeBaseUrl(p.base_url)
+                    require(url.startsWith("http://") || url.startsWith("https://")) {
+                        "base_url 必须是 http(s) 地址"
+                    }
+                    p.copy(base_url = url)
+                }
+                val local = repository.profiles.first().firstOrNull { it.id == parsed.server_id }
+                _ui.value = Ui(preview = Preview(parsed, local != null, local?.name))
+            } catch (e: Exception) {
+                _ui.value = Ui(decodeFailed = true)
+            }
+        }
+    }
+
+    fun apply() {
+        val preview = _ui.value.preview ?: return
+        if (_ui.value.applying) return
+        val p = preview.payload
+        _ui.value = _ui.value.copy(applying = true)
+        viewModelScope.launch {
+            try {
+                repository.save(
+                    app.codeg.android.core.datastore.ServerProfile(
+                        id = p.server_id,
+                        name = p.name,
+                        baseUrl = p.base_url,
+                        visible = p.visible,
+                        includeInAll = p.include_in_all,
+                    ),
+                    p.token,
+                )
+                _ui.value = _ui.value.copy(applying = false, preview = null, appliedName = p.name)
+            } catch (e: Exception) {
+                _ui.value = _ui.value.copy(applying = false, preview = null, writeFailed = true)
+            }
+        }
+    }
+}
+
+@Composable
+fun ConnectImportScreen(
+    code: String,
+    onDismiss: () -> Unit,
+    viewModel: ConnectImportViewModel = hiltViewModel(),
+) {
+    LaunchedEffect(code) { viewModel.preview(code) }
+    val ui by viewModel.ui.collectAsStateWithLifecycle()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.connect_import_title), style = MaterialTheme.typography.titleMedium)
+                val preview = ui.preview
+                when {
+                    preview != null -> {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(preview.payload.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                preview.payload.base_url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                if (preview.existsLocally) {
+                                    stringResource(R.string.configsync_conflict, preview.localName ?: "")
+                                } else {
+                                    stringResource(R.string.configsync_new_server)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.connect_import_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (ui.applying) CircularProgressIndicator(Modifier.padding(end = 12.dp).heightIn(max = 24.dp))
+                            TextButton(onClick = onDismiss, enabled = !ui.applying) {
+                                Text(stringResource(R.string.common_cancel))
+                            }
+                            TextButton(onClick = viewModel::apply, enabled = !ui.applying) {
+                                Text(stringResource(R.string.connect_import_apply))
+                            }
+                        }
+                    }
+                    ui.appliedName != null -> {
+                        Text(
+                            stringResource(R.string.connect_import_done, ui.appliedName!!),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        TextButton(onClick = onDismiss) {
+                            Text(stringResource(R.string.common_close))
+                        }
+                    }
+                    ui.writeFailed -> Text(
+                        stringResource(R.string.connect_import_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    ui.decoding || ui.applying -> CircularProgressIndicator(Modifier.padding(32.dp))
+                    ui.decodeFailed -> Text(
+                        stringResource(R.string.migrate_import_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MigrateImportBody(
     preview: MigrateImportViewModel.Preview,

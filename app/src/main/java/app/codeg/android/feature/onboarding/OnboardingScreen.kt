@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.component.PrimaryButton
 import app.codeg.android.core.designsystem.theme.CodegTheme
-import app.codeg.android.feature.settings.MigrateImportScreen
+import app.codeg.android.feature.settings.MigrateScanDialog
 import app.codeg.android.feature.settings.rememberMigrateScan
 
 /** Shown when no server is configured (iOS `OnboardingView`). 批v174-M2: the
@@ -104,7 +104,7 @@ fun OnboardingScreen(
         )
 
         pendingCode?.let { code ->
-            MigrateImportScreen(code = code, onDismiss = { pendingCode = null })
+            MigrateScanDialog(code = code, onDismiss = { pendingCode = null })
         }
     }
 }

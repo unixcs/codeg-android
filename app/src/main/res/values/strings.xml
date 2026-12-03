@@ -1698,6 +1698,16 @@
     <string name="migrate_import_write_failed">Import stopped after %1$d devices were written — the rest were not imported; re-check the failed device\'s token.</string>
     <string name="migrate_import_ideas_kept">%1$d inbox cards already on this device were kept as-is.</string>
     <string name="migrate_import_overwrote_selected">Note: the currently selected device\'s config was overwritten by the import.</string>
+    <!-- 批v174-M3: per-server connect code -->
+    <string name="server_connect_qr">Connection QR code</string>
+    <string name="connect_qr_title">Connection QR code</string>
+    <string name="connect_qr_countdown">Hides in %1$d s</string>
+    <string name="connect_qr_empty">This device has no token to share — edit it and add a token first.</string>
+    <string name="connect_import_title">Scan to Connect</string>
+    <string name="connect_import_note">The code carries this device\'s address and token — confirm to add it.</string>
+    <string name="connect_import_apply">Connect</string>
+    <string name="connect_import_done">Added device: %1$s</string>
+    <string name="connect_import_failed">Couldn\'t add the device — its entry may be partially written, please re-check.</string>
     <string name="configsync_qr_title">QR migration (new phone)</string>
     <string name="configsync_qr_desc">One code carries devices, inbox and appearance to a new phone — no passwords, no clipboard.</string>
     <string name="configsync_qr_button">Show migration QR</string>

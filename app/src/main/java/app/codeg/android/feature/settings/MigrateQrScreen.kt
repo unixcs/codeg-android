@@ -1,7 +1,5 @@
 package app.codeg.android.feature.settings
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,16 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -43,10 +35,6 @@ import app.codeg.android.core.migrate.MigrateIdea
 import app.codeg.android.core.migrate.MigratePayload
 import app.codeg.android.core.migrate.MigrateServer
 import app.codeg.android.core.migrate.MigrationCode
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -163,7 +151,6 @@ class MigrateQrViewModel @Inject constructor(
 }
 
 private const val QR_HIDE_SECONDS = 60
-private const val QR_SIZE_PX = 1100
 
 @Composable
 fun MigrateQrScreen(
@@ -237,49 +224,14 @@ private fun MigrateQrBody(
         color = CodegTheme.colors.textSecondary,
     )
 
-    // An encode failure (a pathological payload exceeding the QR capacity, or a
-    // bad bitmap alloc) must surface — the silent-spinner alternative traps the
-    // user until the countdown hides the screen.
-    var encodeFailed by remember { mutableStateOf(false) }
-    val qrBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = code) {
-        withContext(Dispatchers.Default) {
-            val hints = mapOf(
-                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-                EncodeHintType.CHARACTER_SET to "UTF-8",
-            )
-            runCatching {
-                val matrix = QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, QR_SIZE_PX, QR_SIZE_PX, hints)
-                val w = matrix.width
-                val h = matrix.height
-                val fg = Color.Black.toArgb()
-                val bg = Color.White.toArgb()
-                val pixels = IntArray(w * h)
-                for (y in 0 until h) {
-                    val row = y * w
-                    for (x in 0 until w) {
-                        pixels[row + x] = if (matrix.get(x, y)) fg else bg
-                    }
-                }
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-                value = bmp.asImageBitmap()
-            }.onFailure { encodeFailed = true }
-        }
-    }
-    val shown = qrBitmap
-    when {
-        shown != null -> Image(
-            bitmap = shown,
-            contentDescription = stringResource(R.string.migrate_qr_title),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        encodeFailed -> Text(
-            stringResource(R.string.migrate_qr_failed),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
-        else -> CircularProgressIndicator(Modifier.padding(32.dp))
-    }
+    // 批v174-M3: QR rendering moved into the shared QrCodeImage (the connect
+    // code screen renders the same way); the encode-failure surfacing lives
+    // there now.
+    QrCodeImage(
+        code = code,
+        contentDescription = stringResource(R.string.migrate_qr_title),
+        modifier = Modifier.fillMaxWidth(),
+    )
 
     Text(
         stringResource(R.string.migrate_qr_countdown, secondsLeft),
