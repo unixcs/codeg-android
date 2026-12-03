@@ -2,6 +2,7 @@ package app.codeg.android.feature.sessiondetail
 
 import app.codeg.android.core.model.ContentBlock
 import app.codeg.android.core.model.MessageTurn
+import app.codeg.android.core.model.TurnRole
 import app.codeg.android.feature.sessiondetail.rendering.ToolDerive
 import kotlinx.serialization.json.JsonObject
 
@@ -31,6 +32,14 @@ import kotlinx.serialization.json.JsonObject
  *     path key is cut off. Fallbacks, in order: title remainder → regex scan of
  *     the raw input for a path key → regex mining of the paired RESULT output
  *     ("Successfully wrote to /abs/path", "The file /abs/path has been updated").
+ *  3. 批v202 (user report: a Word doc built through the docx skill never showed):
+ *     files created by SHELL calls (bash/python/pandoc — the only way binary
+ *     docs get made) were invisible, and so were the doc paths an agent reports
+ *     in its own summary text ("已生成：/abs/path.docx"). Shell identities now
+ *     enter derivation with a CONSERVATIVE result mining (the specific wrote-to
+ *     verbs only — no generic abs-path scan, too noisy for shell output), and
+ *     assistant text is mined for document-family absolute paths as a fallback
+ *     net that no creation method can dodge.
  */
 enum class ArtifactOp { ADDED, MODIFIED, DELETED }
 
@@ -50,12 +59,19 @@ object SessionArtifacts {
 
     /** One resolved write call awaiting its (non-error) result; [writes] may be
      *  empty when only the identity survived truncation — the result output is
-     *  mined before giving up. Ops are PER FILE (patch headers carry Add/Update/
-     *  Delete; the flat [op] backs mined paths). */
-    private data class Call(val op: ArtifactOp, val writes: List<Pair<String, ArtifactOp>>, val label: String)
+     *  mined before giving up (shell calls arrive with empty writes BY DESIGN:
+     *  what a command writes is only knowable from its output, mined
+     *  conservatively via [conservativeMining]). Ops are PER FILE (patch headers
+     *  carry Add/Update/Delete; the flat [op] backs mined paths). */
+    private data class Call(val op: ArtifactOp, val writes: List<Pair<String, ArtifactOp>>, val label: String, val conservativeMining: Boolean = false)
 
     private const val PATH_KEYS = "file_path,path,filename,file,target_file"
-    private val docExts = setOf("md", "markdown", "txt", "html", "htm")
+    private val docExts = setOf(
+        "md", "markdown", "txt", "html", "htm",
+        // 批v202: the office/pdf family the card's 「仅文档」 filter is really
+        // asked for — a generated Word/Excel/PPT/PDF is the archetypal artifact.
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf",
+    )
 
     fun derive(turns: List<MessageTurn>, workingDir: String?): List<SessionArtifact> {
         val pending = HashMap<String, Call>()
@@ -78,22 +94,33 @@ object SessionArtifacts {
                         }
                         val call = pending.remove(id) ?: continue
                         // 批v201: identity known but path truncated away → mine the
-                        // result output as the last intact path source.
+                        // result output as the last intact path source. 批v202: shell
+                        // calls always arrive write-less — their output is the only
+                        // path source there is, mined conservatively.
                         val writes = call.writes.ifEmpty {
-                            mineResultPaths(block.outputPreview).map { resolve(it, workingDir) to call.op }
+                            mineResultPaths(block.outputPreview, conservative = call.conservativeMining)
+                                .map { resolve(it, workingDir) to call.op }
                         }
                         for ((path, op) in writes) {
                             seen += 1
-                            byPath[path] = SessionArtifact(
-                                path = path,
-                                name = path.substringAfterLast('/'),
-                                dirTail = if (path.contains('/')) path.substringBeforeLast('/').substringAfterLast('/') else "",
-                                ext = path.substringAfterLast('.', "").lowercase(),
-                                toolLabel = call.label,
-                                op = op,
-                                isDocLike = path.substringAfterLast('.', "").lowercase() in docExts,
-                                lastSeen = seen,
-                            )
+                            byPath[path] = toArtifact(path, op, call.label, seen)
+                        }
+                    }
+                    is ContentBlock.Text -> {
+                        // 批v202: the assistant's own summary is the net no creation
+                        // method dodges — "已生成：/mnt/…/x.docx" names the product even
+                        // when the creating call was a skill-internal shell whose
+                        // output never echoed the path. Absolute doc-family paths
+                        // only (prose mentions of relative paths or random code
+                        // files are far too noisy), and never overriding a
+                        // call-derived entry (those carry truer ops).
+                        if (turn.role == TurnRole.ASSISTANT) {
+                            for (p in mineDocPaths(block.text)) {
+                                val path = resolve(p, workingDir)
+                                if (path in byPath) continue
+                                seen += 1
+                                byPath[path] = toArtifact(path, ArtifactOp.ADDED, "Doc", seen)
+                            }
                         }
                     }
                     else -> Unit
@@ -102,6 +129,17 @@ object SessionArtifacts {
         }
         return byPath.values.sortedByDescending { it.lastSeen }
     }
+
+    private fun toArtifact(path: String, op: ArtifactOp, label: String, lastSeen: Int) = SessionArtifact(
+        path = path,
+        name = path.substringAfterLast('/'),
+        dirTail = if (path.contains('/')) path.substringBeforeLast('/').substringAfterLast('/') else "",
+        ext = path.substringAfterLast('.', "").lowercase(),
+        toolLabel = label,
+        op = op,
+        isDocLike = path.substringAfterLast('.', "").lowercase() in docExts,
+        lastSeen = lastSeen,
+    )
 
     /** The single write-path extraction for one tool call; null when the tool wrote nothing we can name. */
     private fun readCall(
@@ -125,6 +163,16 @@ object SessionArtifacts {
             }
             // Headers truncated away entirely → defer to result-output mining.
             return Call(ArtifactOp.MODIFIED, emptyList(), "Patch")
+        }
+
+        if (n in shellNames) {
+            // 批v202: shell calls create the files no write/edit tool names
+            // (pandoc/python building a Word doc through the docx skill). What
+            // they write is unknowable up front → the paired result output is
+            // the only path source, mined CONSERVATIVELY: explicit wrote-to
+            // verbs only, never the generic abs-path scan (shell output echoes
+            // every path it merely reads — cat/ls/stat would poison the card).
+            return Call(ArtifactOp.ADDED, emptyList(), "Bash", conservativeMining = true)
         }
 
         val isWrite = n in writeNames
@@ -164,12 +212,19 @@ object SessionArtifacts {
     )
     private val patchNames = setOf("apply_patch", "applypatch", "patch")
 
+    // 批v202: shell identities (mirror ToolDerive's list) — the only way binary
+    // documents (docx/pdf) get created, yet previously invisible to this card.
+    private val shellNames = setOf(
+        "bash", "shell", "sh", "exec", "exec_command", "execute", "execute_command",
+        "run_command", "command", "run_terminal_cmd", "terminal",
+    )
+
     /**
      * Resolve the canonical tool identity behind a persisted `tool_name`.
      * Priority: `meta.claudeCode.toolName` (zcode/ACP's clean stamp) → a
      * `"Tool: rest"` title prefix → the raw name. Returns the canonical name
      * plus the title remainder (a path candidate for Write/Edit titles); null
-     * when nothing maps to a write/edit/patch tool.
+     * when nothing maps to a write/edit/patch/shell tool.
      */
     private fun resolveIdentity(name: String, meta: JsonObject?): Pair<String, String?>? {
         var titlePath: String? = null
@@ -184,14 +239,16 @@ object SessionArtifacts {
         meta?.get("claudeCode")?.let { cc ->
             (cc as? JsonObject)?.string("toolName")?.let { tn ->
                 val c = canonical(tn)
-                if (c in writeNames || c in editNames || c in patchNames) return c to titlePath
+                if (c in writeNames || c in editNames || c in patchNames || c in shellNames) return c to titlePath
             }
         }
         val n = canonical(name)
-        if (n in writeNames || n in editNames || n in patchNames) return n to null
+        if (n in writeNames || n in editNames || n in patchNames || n in shellNames) return n to null
         if (idx > 0) {
             val prefix = canonical(name.substring(0, idx).trim())
-            if (prefix in writeNames || prefix in editNames || prefix in patchNames) return prefix to titlePath
+            if (prefix in writeNames || prefix in editNames || prefix in patchNames || prefix in shellNames) {
+                return prefix to titlePath
+            }
         }
         return null
     }
@@ -250,28 +307,57 @@ object SessionArtifacts {
         }.toList()
 
     /** Mine the paired result output for the written path — the last source the
-     *  server cannot truncate away (write tools echo what they did). */
-    private val resultWroteTo = Regex("""(?:Successfully wrote to|File created successfully[:\s]+|Written to)\s*([^\s"'`,]+)""")
+     *  server cannot truncate away (write tools echo what they did). Shell
+     *  calls mine [conservatively][conservative]: the explicit wrote-to verbs
+     *  only, because the generic abs-path scan below would swallow every path
+     *  a command merely reads. */
+    private val resultWroteTo =
+        Regex("""(?:Successfully wrote to|File created successfully(?: at)?[:\s]+|Written to|Saved to)\s*([^\s"'`,]+)""")
+
+    // 批v202: Chinese agents report the same event with these verbs
+    // (CodeBuddy: 「已生成：/mnt/…/x.docx」). The separator is mandatory so the
+    // captured path can't glue onto preceding prose ("已生成了" → 了 sep).
+    private val resultWroteToCn =
+        Regex("""(?:已生成|已创建|已写入|已保存到?)[：:至到\s了]\s*([^\s"'`,，。；！？（）「」『』【】、]+)""")
     private val resultUpdated = Regex("""(?:The file|File)\s+(/[^\s"'`]+\.\w{1,8})\s+(?:has been|was)\s+(?:updated|created|written|edited)""")
     private val genericAbsPath = Regex("""/[^\s"'`)\]]+\.[A-Za-z0-9]{1,8}""")
 
-    private fun mineResultPaths(output: String?): List<String> {
+    private fun mineResultPaths(output: String?, conservative: Boolean = false): List<String> {
         if (output.isNullOrEmpty()) return emptyList()
-        val trim = { s: String -> s.trimEnd('.', ',', ':', '"', '\'', ')') }
-        resultWroteTo.findAll(output).mapNotNull { m ->
+        val trim = { s: String -> s.trimEnd('.', ',', ':', '"', '\'', ')', '，', '。', '；', '：', '）') }
+        val wrote = (resultWroteTo.findAll(output) + resultWroteToCn.findAll(output)).mapNotNull { m ->
             val p = trim(m.groupValues[1])
             if (isPathLike(p)) p else null
         }.toList()
-            .takeIf { it.isNotEmpty() }
-            ?.let { return it.distinct() }
+        if (wrote.isNotEmpty()) return wrote.distinct()
         resultUpdated.findAll(output).mapNotNull { m ->
             trim(m.groupValues[1]).takeIf { isPathLike(it) }
         }.toList().takeIf { it.isNotEmpty() }?.let { return it.distinct() }
+        // 批v202: conservative mining (shell) stops here — see [resultWroteTo].
+        if (conservative) return emptyList()
         // Last resort: any absolute path with an extension (patch results echo
         // `+++ /abs/path` diff lines; codex says "M /abs/path").
         return genericAbsPath.findAll(output).firstOrNull()?.let { m ->
             listOf(m.value).filter { isPathLike(it) }
         } ?: emptyList()
+    }
+
+    /** 批v202: document-family absolute paths mined from ASSISTANT summary text
+     *  — the fallback net for products no write/edit/shell call ever named (a
+     *  docx built inside a skill's own Bash, whose output never echoed the
+     *  path). Absolute + office/pdf extensions only, URL-proofed via the
+     *  lookbehind: prose mentions of relative paths or random code files are
+     *  far too noisy to trust. */
+    private val docAbsPath =
+        Regex("""(?<![:/])/[^\s"'`(){}\[\]!?,;:，。；：！？（）「」『』《》、]+\.(?:docx|doc|xlsx|xls|pptx|ppt|pdf)(?![.\w])""")
+
+    private fun mineDocPaths(text: String?): List<String> {
+        if (text.isNullOrEmpty()) return emptyList()
+        // A sentence-ending dot would defeat the extension lookahead
+        // ("…a.docx. Next" → ".docx." fails `(?![.\w])`); drop dots directly
+        // followed by whitespace/end first.
+        val cleaned = text.replace(Regex("""\.(?=\s|$)"""), " ")
+        return docAbsPath.findAll(cleaned).map { it.value }.distinct().toList()
     }
 
     private fun labelOf(n: String): String = when (n) {

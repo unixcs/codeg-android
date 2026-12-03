@@ -277,6 +277,80 @@ class SessionArtifactsTest {
         val arts = SessionArtifacts.derive(turns, workingDir = "/w/proj")
         assertEquals(listOf("/w/proj/out/notes.md"), arts.map { it.path })
     }
+
+    // ---- 批v202: shell-built docs (the missing-Word-file user report) ----
+
+    /** A docx built through a shell call (the docx skill's pandoc/python path)
+     *  shows up via the wrote-to verb in the paired result output. */
+    @Test
+    fun `shell result with wrote-to verb yields the doc artifact`() {
+        val turns = listOf(
+            turn(listOf(use("1", "bash", """{"command":"pandoc x.md -o /mnt/Projects/卖房中介案/01_说明.docx"}"""))),
+            turn(listOf(ContentBlock.ToolResult(id = "1", outputPreview = "已生成：/mnt/Projects/卖房中介案/01_说明.docx", isError = false))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/mnt/Projects/卖房中介案/01_说明.docx"), arts.map { it.path })
+        assertEquals(ArtifactOp.ADDED, arts[0].op)
+        assertEquals("Bash", arts[0].toolLabel)
+        assertTrue(arts[0].isDocLike)
+    }
+
+    /** Shell output is mined CONSERVATIVELY: a command that merely reads paths
+     *  (cat/ls) with no wrote-to verb must not poison the card. */
+    @Test
+    fun `shell read-only output mines nothing`() {
+        val turns = listOf(
+            turn(listOf(use("1", "bash", """{"command":"ls /w"}"""))),
+            turn(listOf(ContentBlock.ToolResult(id = "1", outputPreview = "/w/a.md\n/w/b.docx\ntotal 2", isError = false))),
+        )
+        assertTrue(SessionArtifacts.derive(turns, workingDir = null).isEmpty())
+    }
+
+    /** The assistant's summary line names the doc even when the creating shell
+     *  output never echoed the path. */
+    @Test
+    fun `assistant summary line yields the doc artifact`() {
+        val turns = listOf(
+            turn(
+                listOf(
+                    use("1", "bash", """{"command":"python3 build_docx.py"}"""),
+                    ContentBlock.ToolResult(id = "1", outputPreview = "exit 0", isError = false),
+                    ContentBlock.Text("已完成。文档已生成：/mnt/Projects/卖房中介案/01_情况说明-呈住建局中介监管科-2026-12-03.docx，可下载查看。"),
+                ),
+            ),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/mnt/Projects/卖房中介案/01_情况说明-呈住建局中介监管科-2026-12-03.docx"), arts.map { it.path })
+        assertEquals("Doc", arts[0].toolLabel)
+        assertTrue(arts[0].isDocLike)
+    }
+
+    /** Text mining is absolute + doc-family only, ASSISTANT-only: user-quoted
+     *  paths and relative mentions stay out. */
+    @Test
+    fun `user text and relative mentions do not become artifacts`() {
+        val turns = listOf(
+            turn(listOf(ContentBlock.Text("刚才那个 out/notes.md 和 /mnt/x/报告.docx 好了吗？")), role = TurnRole.USER),
+            turn(listOf(ContentBlock.Text("收到，我先看看 out/notes.md 的内容。"))),
+        )
+        assertTrue(SessionArtifacts.derive(turns, workingDir = "/w").isEmpty())
+    }
+
+    /** English shell verb works; the title-prefix shell identity resolves; and
+     *  a URL in the same output must not leak in as a fake artifact. */
+    @Test
+    fun `english wrote-to verb works and urls do not leak in`() {
+        val turns = listOf(
+            turn(
+                listOf(
+                    use("1", "Bash: pandoc x.md -o /w/o.docx", """{"command":"pandoc x.md -o /w/o.docx"}"""),
+                    ContentBlock.ToolResult(id = "1", outputPreview = "Saved to /w/o.docx. See https://example.com/a.pdf for docs.", isError = false),
+                ),
+            ),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/w/o.docx"), arts.map { it.path })
+    }
 }
 
 private fun jsonStr(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
