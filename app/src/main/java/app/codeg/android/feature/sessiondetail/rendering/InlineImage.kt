@@ -55,9 +55,18 @@ private fun inlineImageCacheKey(data: String): String =
  * the limit an ANR. Now: produceState + Dispatchers.Default + the same
  * downsample the viewer uses (inline display caps at 320dp height, so 1440px
  * is already 4x oversampled).
+ *
+ * 批v207: pass [onOpen] to hand viewer opening to a caller-hosted pager (the
+ * user-message group viewer in TimelineNodeBody — one swipeable dialog across
+ * the whole message). When null, the single-image dialog opens here as before.
  */
 @Composable
-fun InlineImage(image: ImageData, caption: String?, modifier: Modifier = Modifier) {
+fun InlineImage(
+    image: ImageData,
+    caption: String?,
+    modifier: Modifier = Modifier,
+    onOpen: (() -> Unit)? = null,
+) {
     val colors = CodegTheme.colors
     val bitmap by produceState<ImageBitmap?>(null, image.data) {
         // 批v165 R5: digesting up to 4 MB of base64 is main-thread work —
@@ -87,7 +96,7 @@ fun InlineImage(image: ImageData, caption: String?, modifier: Modifier = Modifie
                     .fillMaxWidth()
                     .heightIn(max = 320.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { viewerOpen = true },
+                    .clickable { if (onOpen != null) onOpen() else viewerOpen = true },
             )
         } else {
             Text(
@@ -110,7 +119,7 @@ fun InlineImage(image: ImageData, caption: String?, modifier: Modifier = Modifie
             )
         }
     }
-    if (viewerOpen) {
+    if (viewerOpen && onOpen == null) {
         ImageViewerDialog(
             images = listOf(ImageViewerSource.Base64(image.data)),
             onDismiss = { viewerOpen = false },

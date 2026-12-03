@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -51,11 +52,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.codeg.android.R
+import app.codeg.android.core.designsystem.component.ImageViewerDialog
+import app.codeg.android.core.designsystem.component.ImageViewerSource
 import app.codeg.android.core.designsystem.component.shareDocument
 import app.codeg.android.core.designsystem.markdown.MarkdownContent
 import app.codeg.android.core.designsystem.markdown.SingleBlockView
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.model.ContentBlock
+import app.codeg.android.core.model.ImageData
 import app.codeg.android.core.model.MessageTurn
 import app.codeg.android.feature.sessiondetail.formatTokens
 import app.codeg.android.feature.sessiondetail.replyFinishedLabel
@@ -141,6 +145,12 @@ fun NodeBody(
  * with a copy affordance beneath it (② in batch-v106: sent prompts were previously
  * uncopyable — the card is not text-selectable and had no button). Same CopyButton
  * the reply footers use; joins every text block like TurnFooter does.
+ *
+ * 批v207: every chat image used to open its own single-page viewer — with N
+ * attachments (the composer sends one Image block per attachment) you were
+ * locked on one image and had to back out between each. The message now hosts
+ * ONE pager dialog across all of its images, opened at the tapped thumbnail's
+ * page — the same shape as the composer's AttachmentStrip.
  */
 @Composable
 private fun UserNodeBody(turn: MessageTurn, modifier: Modifier) {
@@ -150,6 +160,11 @@ private fun UserNodeBody(turn: MessageTurn, modifier: Modifier) {
             .mapNotNull { (it as? ContentBlock.Text)?.text?.takeIf { t -> t.isNotBlank() } }
             .joinToString("\n\n")
     }
+    // Page mapping is derived from the same turn both times, so a tapped block
+    // index always resolves inside the dialog's image list.
+    val viewerImages = remember(turn) { messageViewerImages(turn.blocks) }
+    val viewerPageByBlock = remember(turn) { viewerPageIndexByBlock(turn.blocks) }
+    var viewerPage by rememberSaveable { mutableStateOf<Int?>(null) }
     Column(modifier.fillMaxWidth()) {
         Column(
             Modifier
@@ -160,12 +175,20 @@ private fun UserNodeBody(turn: MessageTurn, modifier: Modifier) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (block in turn.blocks) {
+            for ((blockIdx, block) in turn.blocks.withIndex()) {
                 when (block) {
                     is ContentBlock.Text -> if (block.text.isNotBlank()) MarkdownContent(block.text)
-                    is ContentBlock.Image -> InlineImage(block.image, null)
+                    is ContentBlock.Image -> InlineImage(
+                        block.image,
+                        null,
+                        onOpen = { viewerPage = viewerPageByBlock[blockIdx] },
+                    )
                     is ContentBlock.ImageGeneration ->
-                        if (block.image != null) InlineImage(block.image, block.revisedPrompt)
+                        if (block.image != null) InlineImage(
+                            block.image,
+                            block.revisedPrompt,
+                            onOpen = { viewerPage = viewerPageByBlock[blockIdx] },
+                        )
                         else if (!block.revisedPrompt.isNullOrBlank()) MarkdownContent(block.revisedPrompt)
                     else -> {}
                 }
@@ -180,6 +203,37 @@ private fun UserNodeBody(turn: MessageTurn, modifier: Modifier) {
             }
         }
     }
+    viewerPage?.let { page ->
+        if (viewerImages.isNotEmpty()) {
+            ImageViewerDialog(
+                images = viewerImages.map { ImageViewerSource.Base64(it.data) },
+                initialIndex = page,
+                onDismiss = { viewerPage = null },
+            )
+        }
+    }
+}
+
+/** 批v207: the images a message carries, in block order — Image blocks plus
+ *  ImageGeneration blocks that actually produced one. The fullscreen viewer
+ *  pages across this list. */
+internal fun messageViewerImages(blocks: List<ContentBlock>): List<ImageData> =
+    blocks.mapNotNull(::blockViewerImage)
+
+internal fun blockViewerImage(block: ContentBlock): ImageData? = when (block) {
+    is ContentBlock.Image -> block.image
+    is ContentBlock.ImageGeneration -> block.image
+    else -> null
+}
+
+/** Each block's page index in [messageViewerImages] (-1 when the block carries no image). */
+internal fun viewerPageIndexByBlock(blocks: List<ContentBlock>): IntArray {
+    val pages = IntArray(blocks.size) { -1 }
+    var page = 0
+    blocks.forEachIndexed { index, block ->
+        if (blockViewerImage(block) != null) pages[index] = page++
+    }
+    return pages
 }
 
 /** A system note — a dim, card-less log line. */
