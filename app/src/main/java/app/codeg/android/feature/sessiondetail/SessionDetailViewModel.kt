@@ -2389,6 +2389,7 @@ class SessionDetailViewModel @Inject constructor(
             // turn went invisible, its TurnComplete hit finalizeTurn's empty
             // guard, and neither the stream nor the next flush hook ever fired.
             reattachIfLive()
+            SendOutcome.BUSY
         } catch (e: Exception) {
             rollbackQueuedSend(SendOutcome.FAILED, userTurn.id, builder)
         }

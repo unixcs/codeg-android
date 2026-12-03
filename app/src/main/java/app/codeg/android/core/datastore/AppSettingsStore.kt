@@ -868,6 +868,71 @@ class AppSettingsStore @Inject constructor(
         }
     }
 
+    /** 批v174 QR migration: the whitelisted, type-tagged snapshot of every
+     *  appearance/behavior preference the new phone should adopt. Keys are the
+     *  DataStore preference names (see [syncable]); each value carries a tag
+     *  prefix ("b:"/"i:"/"f:"/"s:") so the importer can write the right key type.
+     *  Device-local state is deliberately out: SESSION_READ_MARKS (per-session
+     *  history), QUICK_SAVE_LAST_* (session references), DISPATCH_DEFAULT_*
+     *  (folder/agent ids tied to one server's data). */
+    suspend fun exportSyncable(): Map<String, String> {
+        val prefs = dataStore.data.first()
+        val out = LinkedHashMap<String, String>()
+        for (e in SYNCABLE) when (e) {
+            is SyncPref.S -> prefs[e.key]?.let { out[e.name] = "s:$it" }
+            is SyncPref.B -> prefs[e.key]?.let { out[e.name] = if (it) "b:1" else "b:0" }
+            is SyncPref.I -> prefs[e.key]?.let { out[e.name] = "i:$it" }
+            is SyncPref.F -> prefs[e.key]?.let { out[e.name] = "f:$it" }
+        }
+        return out
+    }
+
+    /** 批v174 QR migration: apply a synced settings map. Unknown keys are
+     *  dropped (whitelist, not "apply whatever arrived"), wrong-tag values are
+     *  skipped — a String must never land in a boolean/int/float key, where
+     *  DataStore would throw ClassCastException and kill the whole import.
+     *  Returns the number of entries actually written. */
+    suspend fun applySynced(values: Map<String, String>): Int {
+        if (values.isEmpty()) return 0
+        val known = SYNCABLE.associateBy { it.name }
+        var applied = 0
+        dataStore.edit { prefs ->
+            for ((name, raw) in values) {
+                val e = known[name] ?: continue
+                val idx = raw.indexOf(':')
+                if (idx <= 0) continue
+                val tag = raw.substring(0, idx)
+                val body = raw.substring(idx + 1)
+                try {
+                    val ok = when (e) {
+                        is SyncPref.S -> if (tag == "s") { prefs[e.key] = body; true } else false
+                        is SyncPref.B -> if (tag == "b") { prefs[e.key] = body == "1"; true } else false
+                        is SyncPref.I -> body.toIntOrNull()?.let { v ->
+                            if (tag == "i") { prefs[e.key] = v; true } else false
+                        } ?: false
+                        is SyncPref.F -> body.toFloatOrNull()?.let { v ->
+                            if (tag == "f") { prefs[e.key] = v; true } else false
+                        } ?: false
+                    }
+                    if (ok) applied++
+                } catch (_: Exception) {
+                    // One bad entry must not fail the import — skip it.
+                }
+            }
+        }
+        return applied
+    }
+
+    /** 批v174: whitelist entries for the QR migration settings sync — the
+     *  single place that decides what travels between phones. */
+    private sealed interface SyncPref {
+        val name: String
+        data class S(override val name: String, val key: Preferences.Key<String>) : SyncPref
+        data class B(override val name: String, val key: Preferences.Key<Boolean>) : SyncPref
+        data class I(override val name: String, val key: Preferences.Key<Int>) : SyncPref
+        data class F(override val name: String, val key: Preferences.Key<Float>) : SyncPref
+    }
+
     private companion object {
         val MODE = stringPreferencesKey("theme_mode")
         val ACCENT = stringPreferencesKey("accent_id")
