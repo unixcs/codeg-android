@@ -125,6 +125,13 @@ sealed interface AcpEvent {
     data class PlanApprovalResolved(val approvalId: String) : AcpEvent
     /** The agent's live plan / TODO list (display only; does not block the turn). */
     data class PlanUpdate(val entries: List<PlanEntry>) : AcpEvent
+    /** A mid-turn steering note was submitted — by this client or any other one viewing
+     *  the same conversation. The sending client also receives its own echo and dedups
+     *  it against the note the submit call returned (both carry the same `id`). */
+    data class FeedbackSubmitted(val note: FeedbackNote) : AcpEvent
+    /** The agent read one or more pending notes. Carries only ids: clients already hold
+     *  the text and just flip those notes to delivered. */
+    data class FeedbackConsumed(val ids: List<String>) : AcpEvent
     /** The agent (re)published its slash commands for this session. */
     data class AvailableCommands(val commands: List<AvailableCommandInfo>) : AcpEvent
     /** The session's config options (re)published — the model selector and its current
@@ -217,6 +224,17 @@ sealed interface AcpEvent {
                 "session_config_options" -> SessionConfigOptions(
                     options = decodeList(json, obj["config_options"], SessionConfigOption.serializer()),
                 )
+                // A submitted note with no `item` is a shape surprise, not an empty note:
+                // decoding it into a blank one would put an untitled row on screen that no
+                // `feedback_consumed` can ever resolve (its id would match nothing).
+                "feedback_submitted" -> obj.objectOrNull("item")
+                    ?.let { FeedbackSubmitted(FeedbackNote.fromWire(it)) }
+                    ?: Unknown(type)
+                "feedback_consumed" -> FeedbackConsumed(
+                    ids = obj.arrayOrNull("ids")
+                        ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                        ?: emptyList(),
+                )
                 else -> Unknown(type)
             }
         }
@@ -280,6 +298,12 @@ data class LiveSessionSnapshot(
      *  text be injected into a running turn (`submit_session_feedback`). */
     val nativeSteeringAvailable: Boolean = false,
     val feedbackToolAvailable: Boolean = false,
+    /** Mid-turn steering notes for the turn running right now, in submit order
+     *  (Rust `feedback`). Present so a client attaching mid-turn recovers notes
+     *  whose one-shot `feedback_submitted` event it missed — including notes
+     *  another client sent. Turn-scoped: the server clears them on the next turn's
+     *  `user_message`. */
+    val feedback: List<FeedbackNote> = emptyList(),
     /** Server-computed fork support for the attached CLI (v134 — the client trusts
      *  this, so whichever agents the server advertises get the button). */
     val forkSupported: Boolean = false,
@@ -308,6 +332,9 @@ data class LiveSessionSnapshot(
                 configOptions = decodeList(json, obj["config_options"], SessionConfigOption.serializer()),
                 nativeSteeringAvailable = (obj["native_steering_available"] as? JsonPrimitive)?.content == "true",
                 feedbackToolAvailable = (obj["feedback_tool_available"] as? JsonPrimitive)?.content == "true",
+                feedback = obj.arrayOrNull("feedback")
+                    ?.mapNotNull { (it as? JsonObject)?.let(FeedbackNote::fromWire) }
+                    ?: emptyList(),
                 forkSupported = (obj["fork_supported"] as? JsonPrimitive)?.content == "true",
             )
 

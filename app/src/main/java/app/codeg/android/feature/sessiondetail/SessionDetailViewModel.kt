@@ -40,6 +40,7 @@ import app.codeg.android.core.model.AvailableCommandInfo
 import app.codeg.android.core.model.ConnectionStatus
 import app.codeg.android.core.model.ContentBlock
 import app.codeg.android.core.model.ExpertListItem
+import app.codeg.android.core.model.FeedbackNote
 import app.codeg.android.core.model.PlanApprovalDecision
 import app.codeg.android.core.model.QuickMessage
 import android.content.ContentResolver
@@ -285,6 +286,13 @@ class SessionDetailViewModel @Inject constructor(
     /** The queued-draft auto-flush. Single-flight: one flush at a time, restarted by
      *  the NEXT turn's end (a flush that fires a send starts a new turn). */
     private var flushJob: Job? = null
+    /** Pull-channel notes THIS client sent via ⚡ that the agent hasn't read yet
+     *  (id → text). The pull tool only delivers when the agent calls
+     *  `check_user_feedback`, and the server wipes unread notes on the next turn's
+     *  user message — so at turn end these come back as queued drafts instead of
+     *  evaporating ([requeueUnreadPullNotes]). Native (delivered) notes never enter:
+     *  the adapter consumed them the moment the submit returned. */
+    private val myPendingPullNotes = mutableMapOf<String, String>()
     /** Set in [onCleared]. A send still winding down on [appScope] checks it to skip
      *  the attach handshake — see [connectStream]. */
     @Volatile private var cleared = false
@@ -1215,6 +1223,15 @@ class SessionDetailViewModel @Inject constructor(
                                 it.copy(
                                     steeringAvailable = frame.snapshot.nativeSteeringAvailable ||
                                         frame.snapshot.feedbackToolAvailable,
+                                    // The two flags stay distinct: ⚡ gates on either, but
+                                    // the strip's wording needs to know whether a note
+                                    // lands at once (native push) or waits for the agent
+                                    // to pull it.
+                                    steeringInstant = frame.snapshot.nativeSteeringAvailable,
+                                    // The server's note list is authoritative (it includes
+                                    // notes other clients sent); merge keeps any local row
+                                    // the wire hasn't echoed yet so it never flickers off.
+                                    steeredNotes = mergeSteeredNotes(it.steeredNotes, frame.snapshot.feedback),
                                     // Fork support rides every snapshot too (server-computed
                                     // for the attached CLI). The one-shot `fork_supported`
                                     // event can fire before this client's stream attaches,
@@ -1490,7 +1507,39 @@ class SessionDetailViewModel @Inject constructor(
             is AcpEvent.SessionConfigOptions -> _ui.update {
                 if (event.options.isNotEmpty() && event.options != it.configOptions) it.copy(configOptions = event.options) else it
             }
-            else -> Unit // user_message / etc. are informational
+            // Any client's steering note, including the echo of one this client just sent
+            // (deduped by id against the note the submit call already returned).
+            is AcpEvent.FeedbackSubmitted -> _ui.update { st ->
+                if (st.steeredNotes.any { it.id == event.note.id }) st
+                else st.copy(steeredNotes = st.steeredNotes + event.note)
+            }
+            // The agent read the pending notes: flip them to delivered and drop the
+            // turn-end requeue tracking for the ones this client sent.
+            is AcpEvent.FeedbackConsumed -> {
+                val consumed = event.ids.toHashSet()
+                myPendingPullNotes.keys.removeAll(consumed)
+                _ui.update { st ->
+                    if (st.steeredNotes.none { it.id in consumed }) st
+                    else st.copy(
+                        steeredNotes = st.steeredNotes.map {
+                            if (it.id in consumed) it.copy(status = FeedbackNote.DELIVERED) else it
+                        },
+                    )
+                }
+            }
+            // A new turn — from this client or another. Notes are turn-scoped: the server
+            // clears them here, so leaving ours on screen would attach the previous
+            // turn's steering to a turn that never received it. (Unread pull notes this
+            // client sent were already requeued at the turn end that just passed — see
+            // [requeueUnreadPullNotes]; anything still tracked here is unrecoverable
+            // server-side, so the tracking goes too.)
+            is AcpEvent.UserMessage -> {
+                myPendingPullNotes.clear()
+                _ui.update {
+                    if (it.steeredNotes.isEmpty()) it else it.copy(steeredNotes = emptyList())
+                }
+            }
+            else -> Unit // session_started / user_prompt_sent / etc. are informational
         }
     }
 
@@ -1983,6 +2032,7 @@ class SessionDetailViewModel @Inject constructor(
                             )
                         }
                         liveBuilder = null
+                        requeueUnreadPullNotes()
                         maybeFlushQueue()
                         reloadTailWindow()
                         return@launch
@@ -2017,12 +2067,23 @@ class SessionDetailViewModel @Inject constructor(
                     }
                     liveBuilder = null
                     // The one flush trigger: the turn's transcript landed on the server.
+                    // Unread pull notes first — they requeue to the HEAD, so the flush
+                    // delivers them before anything queued behind.
+                    requeueUnreadPullNotes()
                     maybeFlushQueue()
                     return@launch
                 }
             }
             // Couldn't confirm — fold the streamed reply in locally so nothing is lost.
-            if (liveBuilder === builder) promoteUnreconciled()
+            if (liveBuilder === builder) {
+                promoteUnreconciled()
+                // The turn is over even though the transcript never confirmed (dead
+                // connection, exhausted reconnects): this path used to skip the queue
+                // flush entirely, stranding queued drafts until some unrelated event
+                // fired a send. Flush here too.
+                requeueUnreadPullNotes()
+                maybeFlushQueue()
+            }
         }
     }
 
@@ -2212,8 +2273,9 @@ class SessionDetailViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
-                c.submitSessionFeedback(conn, item.text)
+                val note = c.submitSessionFeedback(conn, item.text)
                 removeQueued(id)
+                if (note != null) adoptSteeredNote(note, item.text)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2225,6 +2287,50 @@ class SessionDetailViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** Publish a just-accepted steering note (this client's submit result) to the ⚡
+     *  strip, and remember its text while it rides the unread pull channel — the
+     *  turn-end requeue needs the text because the server-side note is about to be
+     *  wiped turn-scoped. */
+    private fun adoptSteeredNote(note: FeedbackNote, submittedText: String) {
+        if (!note.isDelivered) myPendingPullNotes[note.id] = submittedText.ifBlank { note.text }
+        _ui.update { st ->
+            if (st.steeredNotes.any { it.id == note.id }) st
+            else st.copy(steeredNotes = st.steeredNotes + note)
+        }
+    }
+
+    /** Snapshot↔local note merge for the strip. The wire list is authoritative (it
+     *  carries other clients' notes too); an empty wire list means the server cleared
+     *  the turn's notes — replace, don't union, or a finished turn would keep its
+     *  strip forever. Non-empty: wire order first, then any local row the echo hasn't
+     *  caught up with (prevents a just-submitted note flickering off). */
+    private fun mergeSteeredNotes(local: List<FeedbackNote>, wire: List<FeedbackNote>): List<FeedbackNote> {
+        if (wire.isEmpty()) return emptyList()
+        val ids = wire.mapTo(HashSet()) { it.id }
+        return wire + local.filterNot { it.id in ids }
+    }
+
+    /** Turn ended: notes are turn-scoped and the server wipes unread pull notes on the
+     *  NEXT user message — silently losing text the user aimed at a turn that already
+     *  moved on. Any pull note this client sent that never got a `feedback_consumed`
+     *  comes back as a queued draft at the HEAD of the line, so the next flush
+     *  delivers it as an ordinary prompt. Returns true when something was requeued
+     *  (callers flush right after). */
+    private fun requeueUnreadPullNotes(): Boolean {
+        if (myPendingPullNotes.isEmpty()) return false
+        val entries = myPendingPullNotes.entries.toList()
+        myPendingPullNotes.clear()
+        val now = Instant.now()
+        val rows = entries.map { QueuedDraft(UUID.randomUUID().toString(), it.value, now) }
+        _ui.update {
+            it.copy(
+                queue = rows + it.queue,
+                steeredNotes = emptyList(),
+            )
+        }
+        return true
     }
 
     /**
@@ -4525,6 +4631,16 @@ data class SessionDetailUiState(
      *  server-injected `check_user_feedback` pull tool (codeg settings → Live Feedback
      *  on). Gates the queued bar's insert button. */
     val steeringAvailable: Boolean = false,
+    /** True when the delivery channel is the native steering push (a note lands in
+     *  the running turn at once); false = pull tool only — the agent reads the note
+     *  whenever it next calls `check_user_feedback`, which may be never. Drives the
+     *  strip's status copy so the wording never overpromises. */
+    val steeringInstant: Boolean = false,
+    /** Mid-turn steering notes for the turn running right now, in submit order —
+     *  every row the user sent via ⚡ (this or another client) with whether it has
+     *  reached the agent. Turn-scoped like the server: cleared when the next user
+     *  message lands (or when a turn-end requeue pulls unread pull notes back). */
+    val steeredNotes: List<FeedbackNote> = emptyList(),
     /** Server-reported fork support for the attached CLI (v134). Fed by the RPC
      *  snapshot, the WS snapshot and the `fork_supported` event; false for agents or
      *  servers without the capability (Codex is the only one advertising it today). */

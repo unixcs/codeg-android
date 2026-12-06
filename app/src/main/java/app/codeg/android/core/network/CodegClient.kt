@@ -61,6 +61,7 @@ import app.codeg.android.core.model.PromptInputBlock
 import app.codeg.android.core.model.QuestionAnswer
 import app.codeg.android.core.model.RespondPermissionBody
 import app.codeg.android.core.model.SubmitFeedbackBody
+import app.codeg.android.core.model.FeedbackNote
 import app.codeg.android.core.model.ConversationSummary
 import app.codeg.android.core.model.ConversationTag
 import app.codeg.android.core.model.CreateConversationTagBody
@@ -463,9 +464,19 @@ class CodegClient(
      * Valid only while a turn is in flight — the server rejects idle calls with a
      * 400 `invalid_input` whose message reads `no active turn`.
      * The route has NO `acp_` prefix: the server registers `/submit_session_feedback`.
+     *
+     * Returns the created note (server `FeedbackItem` — the response body IS the
+     * item): its `status` says which channel the server picked — `delivered` means
+     * the native steering push landed it in the running turn at once, `pending`
+     * means the pull tool and the agent reads it when it next checks. A body that
+     * fails to decode yields null — the caller still knows the server accepted the
+     * note, it just can't track delivery for it.
      */
-    suspend fun submitSessionFeedback(connectionId: String, text: String) {
-        send("submit_session_feedback", encode(SubmitFeedbackBody(connectionId, text)))
+    suspend fun submitSessionFeedback(connectionId: String, text: String): FeedbackNote? {
+        val body = send("submit_session_feedback", encode(SubmitFeedbackBody(connectionId, text)))
+        return runCatching {
+            Json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull()?.let(FeedbackNote::fromWire)
     }
 
     /** Send a prompt to a live connection. The reply streams over the WebSocket. */

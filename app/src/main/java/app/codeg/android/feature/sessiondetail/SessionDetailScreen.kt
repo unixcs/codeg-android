@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -125,6 +127,7 @@ import app.codeg.android.core.designsystem.component.LoadingView
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.model.ContentBlock
+import app.codeg.android.core.model.FeedbackNote
 import app.codeg.android.core.model.resolveContextWindowUsage
 import app.codeg.android.core.model.PlanEntry
 import app.codeg.android.feature.handoff.HandoffSheet
@@ -668,6 +671,12 @@ fun SessionDetailScreen(
                     paused = ui.queuePaused,
                     onResume = viewModel::resumeQueue,
                 )
+                // Mid-turn steering notes sent while the turn runs — including ones
+                // another client submitted. Hidden with the turn: notes are turn-scoped
+                // and the next user message clears them server-side.
+                if (ui.isInFlight && ui.steeredNotes.isNotEmpty()) {
+                    SteeredNotesStrip(ui.steeredNotes)
+                }
                 ComposeBar(
                     text = draft,
                     onTextChange = {
@@ -1190,6 +1199,68 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000f)
     bytes >= 1_000 -> "${bytes / 1_000} KB"
     else -> "$bytes B"
+}
+
+/**
+ * The steering notes sent into the running turn, listed just above the composer.
+ * Read-only — a note can't be edited or withdrawn once the server has it. What each
+ * row really carries is whether the note has *reached* the agent: delivery here is
+ * cooperative (on the pull channel the agent picks notes up when it next checks), so
+ * "sent" and "received" are different states, and only the second one can still
+ * change the turn.
+ */
+@Composable
+private fun SteeredNotesStrip(notes: List<FeedbackNote>) {
+    val colors = CodegTheme.colors
+    val scroll = rememberScrollState()
+    // Past ~four rows the strip is capped and the newest note lands below the fold — where
+    // the user would never see the note they just sent, nor its "received" flip. Follow the
+    // tail on every append.
+    LaunchedEffect(notes.size) { scroll.animateScrollTo(scroll.maxValue) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.bgElevated.copy(alpha = 0.92f))
+            // A long turn can collect more notes than the composer should give up room for.
+            .heightIn(max = 104.dp)
+            .verticalScroll(scroll)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        notes.forEach { note ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.codeSurface)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // Decorative: the trailing label already states the status in words, and
+                // announcing it twice is worse than not at all.
+                Icon(
+                    imageVector = if (note.isDelivered) Icons.Rounded.Check else Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = if (note.isDelivered) colors.accent else colors.textTertiary,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    note.text,
+                    fontSize = 12.sp,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    stringResource(if (note.isDelivered) R.string.feedback_read else R.string.feedback_waiting),
+                    fontSize = 11.sp,
+                    color = colors.textTertiary,
+                )
+            }
+        }
+    }
 }
 
 /** A horizontal strip of pending image attachments, each removable.

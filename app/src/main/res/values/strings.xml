@@ -140,6 +140,8 @@
     <string name="queue_flush_failed">Queued message failed to send; it\'s still in the queue.</string>
     <string name="queue_paused">Queue paused — the head message keeps failing to send.</string>
     <string name="queue_send_now">Send now</string>
+    <string name="feedback_waiting">Waiting</string>
+    <string name="feedback_read">Received</string>
     <string name="sessions_pinned">Pinned</string>
     <string name="sessions_other">Other</string>
     <string name="sessions_load_failed">Couldn\'t load sessions</string>
