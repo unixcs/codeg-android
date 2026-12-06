@@ -142,6 +142,9 @@
     <string name="queue_send_now">立即发送</string>
     <string name="feedback_waiting">等待中</string>
     <string name="feedback_read">已送达</string>
+    <string name="feedback_send">发送留言</string>
+    <string name="feedback_placeholder_instant">给本回合补充一句…</string>
+    <string name="feedback_placeholder_pending">给智能体留言…</string>
     <string name="sessions_pinned">已置顶</string>
     <string name="sessions_other">其他</string>
     <string name="sessions_load_failed">无法加载会话</string>

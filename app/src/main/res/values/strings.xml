@@ -142,6 +142,9 @@
     <string name="queue_send_now">Send now</string>
     <string name="feedback_waiting">Waiting</string>
     <string name="feedback_read">Received</string>
+    <string name="feedback_send">Send note</string>
+    <string name="feedback_placeholder_instant">Add a note to this turn…</string>
+    <string name="feedback_placeholder_pending">Leave a note for the agent…</string>
     <string name="sessions_pinned">Pinned</string>
     <string name="sessions_other">Other</string>
     <string name="sessions_load_failed">Couldn\'t load sessions</string>

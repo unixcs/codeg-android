@@ -695,6 +695,23 @@ fun SessionDetailScreen(
                         viewModel.enqueueDraft(draft)
                         draft = ""
                     },
+                    // 官方 v1.3.0 同款 mid-run ⚡: the draft goes straight to the running
+                    // turn as a steering note — no queue row, the strip above the composer
+                    // tracks its delivery. Cleared only once the server has it AND the
+                    // field still holds what was sent: a refusal (or an edit made while
+                    // it was on the wire) leaves the text exactly where the user can see.
+                    onSendNote = if (ui.isInFlight && ui.steeringAvailable) {
+                        {
+                            val sent = draft
+                            scope.launch {
+                                if (viewModel.sendSteerNote(sent).await() && draft == sent) draft = ""
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    noteLandsInstantly = ui.steeringInstant,
+                    sendingNote = ui.sendingNote,
                     onPlus = { showInsert = true },
                     onAttach = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onCamera = cameraCapture,

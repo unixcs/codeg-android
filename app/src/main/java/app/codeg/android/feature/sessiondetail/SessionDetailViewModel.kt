@@ -74,7 +74,9 @@ import app.codeg.android.di.ApplicationScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -293,6 +295,9 @@ class SessionDetailViewModel @Inject constructor(
      *  evaporating ([requeueUnreadPullNotes]). Native (delivered) notes never enter:
      *  the adapter consumed them the moment the submit returned. */
     private val myPendingPullNotes = mutableMapOf<String, String>()
+    /** One composer-note submit at a time ([sendSteerNote]) — a second tap while the
+     *  first is on the wire would double-send the note the moment both land. */
+    private var steerSubmitInFlight = false
     /** Set in [onCleared]. A send still winding down on [appScope] checks it to skip
      *  the attach handshake — see [connectStream]. */
     @Volatile private var cleared = false
@@ -2293,6 +2298,59 @@ class SessionDetailViewModel @Inject constructor(
      *  strip, and remember its text while it rides the unread pull channel — the
      *  turn-end requeue needs the text because the server-side note is about to be
      *  wiped turn-scoped. */
+    /**
+     * Composer ⚡ (official v1.3.0 parity): submit the draft straight to the running
+     * turn as a steering note — no queue detour, the queue button next to it stays
+     * the "after this turn" path. Resolves true once the server has the note; the
+     * composer clears only then, and only if the user hasn't edited meanwhile (the
+     * caller compares). Same channel rules as [insertQueuedNow]: the SERVER picks
+     * native push vs pull — on a pull session the note lands when the agent next
+     * checks, and fengx.56's turn-end requeue catches it if it never does.
+     *
+     * Failures deliberately keep the draft where it is: clearing on tap and putting
+     * it back can't actually put it back if the user kept typing. `no active turn`
+     * (the turn ended under the tap) says nothing about the text — leave it and let
+     * the ordinary Send take over once the TurnComplete frame lands.
+     */
+    fun sendSteerNote(text: String): Deferred<Boolean> {
+        val trimmed = text.trim()
+        val c = client ?: return CompletableDeferred(false)
+        val conn = connectionId ?: return CompletableDeferred(false)
+        // 批v165 R2 (P2): the steering channel doesn't parse agent mentions — same
+        // gate as the queue-bar insert, or the note lands as inert text.
+        if (trimmed.isEmpty() || steerSubmitInFlight || trimmed.contains(CODEG_AGENT_LINK)) {
+            if (trimmed.contains(CODEG_AGENT_LINK)) {
+                _ui.update { it.copy(notice = appContext.getString(R.string.queue_insert_agent_unsupported)) }
+            }
+            return CompletableDeferred(false)
+        }
+        steerSubmitInFlight = true
+        _ui.update { it.copy(sendingNote = true) }
+        return viewModelScope.async {
+            var ok = false
+            try {
+                val note = c.submitSessionFeedback(conn, trimmed)
+                if (note != null) {
+                    adoptSteeredNote(note, trimmed)
+                    ok = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isNoActiveTurnError(e)) {
+                    // The turn just ended — a queued backlog still wants its flush.
+                    maybeFlushQueue()
+                } else {
+                    _ui.update { it.copy(notice = appContext.getString(R.string.queue_insert_unsupported)) }
+                }
+            } finally {
+                steerSubmitInFlight = false
+                _ui.update { it.copy(sendingNote = false) }
+            }
+            ok
+        }
+    }
+
     private fun adoptSteeredNote(note: FeedbackNote, submittedText: String) {
         if (!note.isDelivered) myPendingPullNotes[note.id] = submittedText.ifBlank { note.text }
         _ui.update { st ->
@@ -4641,6 +4699,10 @@ data class SessionDetailUiState(
      *  reached the agent. Turn-scoped like the server: cleared when the next user
      *  message lands (or when a turn-end requeue pulls unread pull notes back). */
     val steeredNotes: List<FeedbackNote> = emptyList(),
+    /** A composer ⚡ note submit is on the wire ([sendSteerNote]): the note button
+     *  shows a spinner and Send/queue are held, so the same text can't go out twice
+     *  (as a note AND as a prompt, or twice as a note) while the first is in flight. */
+    val sendingNote: Boolean = false,
     /** Server-reported fork support for the attached CLI (v134). Fed by the RPC
      *  snapshot, the WS snapshot and the `fork_supported` event; false for agents or
      *  servers without the capability (Codex is the only one advertising it today). */

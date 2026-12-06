@@ -26,14 +26,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -96,13 +101,30 @@ fun ComposeBar(
     sendBlocked: Boolean = false,
     /** "Join queue" — shown only while a turn runs and the draft is non-empty. */
     onQueue: (() -> Unit)? = null,
+    /** 官方 v1.3.0 同款: send the draft to the RUNNING turn as a steering note, no
+     *  queue detour. Null when the session can't take one or no turn runs — the
+     *  affordance is absent, not disabled. Same submit as the queue bar's ⚡; the
+     *  SERVER picks the channel. */
+    onSendNote: (() -> Unit)? = null,
+    /** True when the note lands in the turn at once (native steering push) — picks
+     *  the button's bolt icon and the "add to this turn" placeholder. On the pull
+     *  channel the icon is a send plane and the copy says "leave a note": the agent
+     *  reads it whenever it next checks, which may be turn end (then fengx.56's
+     *  requeue delivers it as an ordinary prompt). */
+    noteLandsInstantly: Boolean = false,
+    /** A note submit is on the wire — spinner on the note button, Send/queue held. */
+    sendingNote: Boolean = false,
     contextBar: (@Composable () -> Unit)? = null,
     statusBar: (@Composable () -> Unit)? = null,
     commandSuggestions: List<AvailableCommandInfo> = emptyList(),
     onPickCommand: ((AvailableCommandInfo) -> Unit)? = null,
 ) {
     val colors = CodegTheme.colors
-    val canSend = (text.isNotBlank() || canSendOverride) && !isInFlight && !sendBlocked
+    // While a note is on the wire the ordinary Send is held: the queued copy would be
+    // the note's own text, sent a second time once the turn ends.
+    val canSend = (text.isNotBlank() || canSendOverride) && !isInFlight && !sendBlocked && !sendingNote
+    val canSendNote = onSendNote != null && text.isNotBlank() && !sendingNote
+    val noteSendLabel = stringResource(R.string.feedback_send)
     val sendContainer by animateColorAsState(
         targetValue = if (isInFlight) colors.danger else colors.accent,
         animationSpec = tween(220),
@@ -160,7 +182,16 @@ fun ComposeBar(
             ) {
                 if (text.isEmpty()) {
                     Text(
-                        stringResource(R.string.compose_message_placeholder),
+                        // Steer mode rewords the empty field: what "send" means has
+                        // changed for as long as the note button is up (official's
+                        // instant/pending split — the promise must match the channel).
+                        stringResource(
+                            when {
+                                onSendNote == null -> R.string.compose_message_placeholder
+                                noteLandsInstantly -> R.string.feedback_placeholder_instant
+                                else -> R.string.feedback_placeholder_pending
+                            },
+                        ),
                         color = colors.textTertiary,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.align(Alignment.CenterStart),
@@ -250,9 +281,42 @@ fun ComposeBar(
                 }
                 // Send-while-running: park the draft in the queue (it flushes when the
                 // turn ends). Only meaningful mid-run with something typed — the normal
-                // Send button covers the idle case.
-                if (onQueue != null && isInFlight && text.isNotBlank()) {
+                // Send button covers the idle case. Held while a note is on the wire,
+                // same double-send reason as canSend.
+                if (onQueue != null && isInFlight && text.isNotBlank() && !sendingNote) {
                     ComposerAction(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.queue_add), onQueue)
+                }
+                // 官方 v1.3.0 同款 mid-run steer button, in the official slot: note,
+                // then queue, then Stop (Stop keeps its trailing place — the destructive
+                // action must not slide under a finger already reaching for it). The
+                // name lives in semantics, not the icon: mid-submit the icon becomes a
+                // spinner and the control would go unnamed exactly while busy.
+                if (onSendNote != null && isInFlight) {
+                    FilledIconButton(
+                        onClick = onSendNote!!,
+                        enabled = canSendNote,
+                        modifier = Modifier.semantics { contentDescription = noteSendLabel },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent,
+                            disabledContainerColor = colors.accent.copy(alpha = 0.4f),
+                            disabledContentColor = colors.onAccent.copy(alpha = 0.7f),
+                        ),
+                    ) {
+                        if (sendingNote) {
+                            CircularProgressIndicator(
+                                color = colors.onAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (noteLandsInstantly) Icons.Rounded.Bolt else Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
                 FilledIconButton(
                     onClick = { if (isInFlight) onStop() else onSend() },
