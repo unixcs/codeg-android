@@ -96,4 +96,51 @@ class LiveTurnBuilderTest {
         b.updateToolCall("id1", title = null, status = null, rawInput = null, rawOutput = "line1\n", content = null, append = true)
         assertTrue((b.snapshot().segments[0] as LiveSegment.Tool).call.argsSettled)
     }
+
+    @Test
+    fun `appendSteer dedups by note id and trims`() {
+        val b = LiveTurnBuilder("t")
+        assertTrue(b.appendSteer("n1", "  想一个一劳永逸的解决方案  "))
+        assertFalse(b.appendSteer("n1", "repeat")) // same note again (echo/duplicate event)
+        assertFalse(b.appendSteer("n2", "   ")) // blank text is not a note
+        val segs = b.snapshot().segments
+        assertEquals(1, segs.size)
+        val steer = segs[0] as LiveSegment.Steer
+        assertEquals("n1", steer.noteId)
+        assertEquals("想一个一劳永逸的解决方案", steer.text)
+    }
+
+    @Test
+    fun `steered notes split the fold into user turns between reply parts`() {
+        val b = LiveTurnBuilder("live-1")
+        b.appendText("part one")
+        b.appendSteer("n1", "note one")
+        b.appendText("part two")
+        b.appendSteer("n2", "note two")
+        b.appendText("part three")
+        val turns = b.snapshotAsMessageTurns()
+        // reply, note, reply, note, reply — parts after the first take `<id>-<n>`
+        assertEquals(5, turns.size)
+        assertEquals("live-1", turns[0].id)
+        assertEquals(TurnRole.ASSISTANT, turns[0].role)
+        assertEquals("steer-n1", turns[1].id)
+        assertEquals(TurnRole.USER, turns[1].role)
+        assertEquals("note one", (turns[1].blocks.single() as ContentBlock.Text).text)
+        assertEquals("live-1-1", turns[2].id)
+        assertEquals(TurnRole.ASSISTANT, turns[2].role)
+        assertEquals("steer-n2", turns[3].id)
+        assertEquals("live-1-2", turns[4].id)
+    }
+
+    @Test
+    fun `a reply never steered folds to its single assistant turn`() {
+        val b = LiveTurnBuilder("live-1")
+        b.appendText("plain")
+        val turns = b.snapshotAsMessageTurns()
+        assertEquals(1, turns.size)
+        assertEquals("live-1", turns[0].id)
+        assertEquals(TurnRole.ASSISTANT, turns[0].role)
+        // The singular helper keeps returning that one turn.
+        assertEquals("live-1", b.snapshotAsMessageTurn().id)
+    }
 }

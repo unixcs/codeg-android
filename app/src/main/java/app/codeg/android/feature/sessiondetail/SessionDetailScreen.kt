@@ -673,9 +673,14 @@ fun SessionDetailScreen(
                 )
                 // Mid-turn steering notes sent while the turn runs — including ones
                 // another client submitted. Hidden with the turn: notes are turn-scoped
-                // and the next user message clears them server-side.
-                if (ui.isInFlight && ui.steeredNotes.isNotEmpty()) {
-                    SteeredNotesStrip(ui.steeredNotes)
+                // and the next user message clears them server-side. A note already
+                // drawn inline in the reply (native steering, [LiveSegment.Steer]) is
+                // dropped from the strip so it shows once, in the conversation flow.
+                val steeredInline = ui.live?.segments.orEmpty()
+                    .mapNotNullTo(HashSet()) { (it as? LiveSegment.Steer)?.noteId }
+                val stripNotes = ui.steeredNotes.filterNot { it.id in steeredInline }
+                if (ui.isInFlight && stripNotes.isNotEmpty()) {
+                    SteeredNotesStrip(stripNotes)
                 }
                 ComposeBar(
                     text = draft,

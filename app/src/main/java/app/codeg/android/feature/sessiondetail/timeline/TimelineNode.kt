@@ -11,6 +11,7 @@ import app.codeg.android.core.model.PlanEntry
 import app.codeg.android.core.model.TurnRole
 import app.codeg.android.core.model.TurnUsage
 import app.codeg.android.feature.sessiondetail.LiveSegment
+import app.codeg.android.feature.sessiondetail.STEER_TURN_PREFIX
 import app.codeg.android.feature.sessiondetail.rendering.CodeBuddyCompact
 import app.codeg.android.feature.sessiondetail.rendering.ContextCompaction
 import app.codeg.android.feature.sessiondetail.LiveToolCallState
@@ -259,7 +260,10 @@ object TranscriptTimeline {
         return out
     }
 
-    /** The in-flight reply → plan? + thinking? + grouped parts + error?. */
+    /** The in-flight reply → plan? + thinking? + steered notes + grouped reply parts + error?.
+     *  A note steered into the turn ([LiveSegment.Steer]) splits it the way the transcript
+     *  will show it once settled: the reply so far, the note as the user's message, then the
+     *  reply that follows. */
     private fun liveNodes(live: LiveTurnState, agent: AgentType): List<TimelineNode> {
         val out = mutableListOf<TimelineNode>()
         if (live.livePlan.isNotEmpty()) {
@@ -268,28 +272,60 @@ object TranscriptTimeline {
         if (live.isEmpty && live.isStreaming) {
             out.add(TimelineNode("${live.id}#thinking", NodeContent.Thinking, agent))
         }
-        // Same grouping as the persisted path: consecutive non-task tools collapse.
-        // Live text is parsed uncached (each flush is a new key → cache churn).
-        val parts = MessageRender.groupConsecutiveTools(liveParts(live))
-        val partNodes = parts.flatMapIndexed { idx, part -> nodesFor(part, live.id, idx, agent, cached = false) }.toMutableList()
-        // Caret only when the *final* block is prose — a trailing tool/group shows its
-        // own pulsing marker instead (matches iOS `adaptLive` streaming-on-last-segment).
-        if (live.isStreaming && partNodes.isNotEmpty()) {
-            val lastIdx = partNodes.lastIndex
-            when (val c = partNodes[lastIdx].content) {
-                is NodeContent.AssistantBlock -> partNodes[lastIdx] = partNodes[lastIdx].copy(content = c.copy(streaming = true))
-                is NodeContent.Reasoning -> partNodes[lastIdx] = partNodes[lastIdx].copy(content = c.copy(streaming = true))
-                else -> {}
+        // Split on steered notes. Chunk 0 keeps the plain `live.id#…` row ids (no churn
+        // when the first note lands mid-reply); later chunks take `-c<k>` so keys stay
+        // unique until the transcript takes over at reconcile.
+        val chunks = mutableListOf<MutableList<LiveSegment>>(mutableListOf())
+        val steers = mutableListOf<LiveSegment.Steer>()
+        for (seg in live.segments) {
+            if (seg is LiveSegment.Steer) {
+                steers += seg
+                chunks += mutableListOf()
+            } else {
+                chunks.last() += seg
             }
         }
-        out.addAll(partNodes)
+        chunks.forEachIndexed { k, chunk ->
+            if (k > 0) {
+                val steer = steers[k - 1]
+                val steerId = "$STEER_TURN_PREFIX${steer.noteId}"
+                out.add(
+                    TimelineNode(
+                        steerId,
+                        NodeContent.User(
+                            MessageTurn(steerId, TurnRole.USER, listOf(ContentBlock.Text(steer.text)), java.time.Instant.EPOCH),
+                        ),
+                        agent,
+                        startsGroup = true,
+                    ),
+                )
+            }
+            // Same grouping as the persisted path: consecutive non-task tools collapse.
+            // Live text is parsed uncached (each flush is a new key → cache churn).
+            val parts = MessageRender.groupConsecutiveTools(liveParts(chunk))
+            val base = if (k == 0) live.id else "${live.id}-c$k"
+            val partNodes = parts.flatMapIndexed { idx, part -> nodesFor(part, base, idx, agent, cached = false) }
+            out.addAll(partNodes)
+            if (k == chunks.lastIndex) {
+                // Caret only when the *final* block is prose — a trailing tool/group shows its
+                // own pulsing marker instead (matches iOS `adaptLive` streaming-on-last-segment).
+                if (live.isStreaming && partNodes.isNotEmpty()) {
+                    val lastIdx = out.lastIndex
+                    when (val c = out[lastIdx].content) {
+                        is NodeContent.AssistantBlock -> out[lastIdx] = out[lastIdx].copy(content = c.copy(streaming = true))
+                        is NodeContent.Reasoning -> out[lastIdx] = out[lastIdx].copy(content = c.copy(streaming = true))
+                        else -> {}
+                    }
+                }
+            }
+        }
         live.errorMessage?.let { out.add(TimelineNode("${live.id}#error", NodeContent.Error(it), agent)) }
         return out
     }
 
-    private fun liveParts(live: LiveTurnState): List<RenderPart> {
+    private fun liveParts(segments: List<LiveSegment>): List<RenderPart> {
         val parts = mutableListOf<RenderPart>()
-        for (seg in live.segments) {
+        for (seg in segments) {
             when (seg) {
                 is LiveSegment.Text -> if (seg.text.isNotBlank()) parts.add(RenderPart.Text(seg.text, parserKey = seg.id))
                 is LiveSegment.Thinking -> if (seg.text.isNotBlank()) parts.add(RenderPart.Reasoning(seg.text))
@@ -302,6 +338,8 @@ object TranscriptTimeline {
                 } else {
                     parts.add(RenderPart.Tool(seg.call.toVM()))
                 }
+                // Rendered by [liveNodes] as the user's message that splits the reply.
+                is LiveSegment.Steer -> Unit
             }
         }
         return parts

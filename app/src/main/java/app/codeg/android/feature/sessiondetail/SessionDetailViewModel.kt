@@ -1514,9 +1514,20 @@ class SessionDetailViewModel @Inject constructor(
             }
             // Any client's steering note, including the echo of one this client just sent
             // (deduped by id against the note the submit call already returned).
-            is AcpEvent.FeedbackSubmitted -> _ui.update { st ->
-                if (st.steeredNotes.any { it.id == event.note.id }) st
-                else st.copy(steeredNotes = st.steeredNotes + event.note)
+            is AcpEvent.FeedbackSubmitted -> {
+                _ui.update { st ->
+                    if (st.steeredNotes.any { it.id == event.note.id }) st
+                    else st.copy(steeredNotes = st.steeredNotes + event.note)
+                }
+                // A note born delivered went straight into the running turn (native
+                // steering): the agent takes it in here, so the reply splits around it,
+                // drawn inline as the user's message — the way the transcript will show
+                // it. A pending (pull-channel) note waits for the agent to check; it
+                // stays in the strip instead.
+                if (event.note.isDelivered) {
+                    val builder = liveBuilder?.takeIf { it.isStreaming }
+                    if (builder?.appendSteer(event.note.id, event.note.text) == true) emitLiveNow()
+                }
             }
             // The agent read the pending notes: flip them to delivered and drop the
             // turn-end requeue tracking for the ones this client sent.
@@ -2101,13 +2112,13 @@ class SessionDetailViewModel @Inject constructor(
             val folded = buildList {
                 addAll(base)
                 addAll(state.pendingUserTurns)
-                // Only fold in an assistant turn that has renderable blocks. A finalized
-                // builder can be non-empty solely because of an inline error / "Cancelled."
-                // message (which snapshotAsMessageTurn can't represent as a block), and folding
-                // its zero-block snapshot would render as an empty "No content" turn (iOS parity).
+                // Steered notes split the reply: each part is its own turn, the note
+                // between them as the user's message — the shape the server persists a
+                // steer with. Parts with nothing to render are dropped inside, so a
+                // builder non-empty only because of an inline error / "Cancelled."
+                // message still folds to nothing here (iOS parity).
                 if (builder != null && !builder.isEmpty) {
-                    val snapshot = builder.snapshotAsMessageTurn()
-                    if (snapshot.blocks.isNotEmpty()) add(snapshot)
+                    addAll(builder.snapshotAsMessageTurns())
                 }
             }
             state.copy(
