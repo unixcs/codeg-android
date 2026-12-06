@@ -280,7 +280,7 @@ object TranscriptTimeline {
         for (seg in live.segments) {
             if (seg is LiveSegment.Steer) {
                 steers += seg
-                chunks += mutableListOf()
+                chunks += mutableListOf<LiveSegment>()
             } else {
                 chunks.last() += seg
             }
