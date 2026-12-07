@@ -32,6 +32,13 @@ data class SessionSnapshot(
     // is the server's verdict for the attached CLI (Codex today), not a client-side list.
     val forkSupported: Boolean = false,
     val connectionId: String? = null,
+    // Steering channel flags — the same live-snapshot shape the stream frame carries.
+    // The REST read re-asks them mid-turn: the self-heal for a first-turn read that
+    // lost the race with a fresh agent's `initialize` (official `SessionNotes.sync`;
+    // the flags are written by initialize, and acp_connect registers the process
+    // before that completes). SnakeCase naming maps the wire names automatically.
+    val nativeSteeringAvailable: Boolean = false,
+    val feedbackToolAvailable: Boolean = false,
 )
 
 /** The current + available session modes. */

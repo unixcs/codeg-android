@@ -298,6 +298,12 @@ data class LiveSessionSnapshot(
      *  text be injected into a running turn (`submit_session_feedback`). */
     val nativeSteeringAvailable: Boolean = false,
     val feedbackToolAvailable: Boolean = false,
+    /** The turn's user message as the server holds it while the agent works
+     *  (`pending_user_message`). Part of the note-channel's mid-turn-attach opener:
+     *  PROMPTING alone can predate the turn's first `user_message` (status_changed
+     *  only fires on a change, which a reattach can miss), so the frame must prove
+     *  a turn is actually running before the door opens. */
+    val hasPendingUserMessage: Boolean = false,
     /** Mid-turn steering notes for the turn running right now, in submit order
      *  (Rust `feedback`). Present so a client attaching mid-turn recovers notes
      *  whose one-shot `feedback_submitted` event it missed — including notes
@@ -332,6 +338,7 @@ data class LiveSessionSnapshot(
                 configOptions = decodeList(json, obj["config_options"], SessionConfigOption.serializer()),
                 nativeSteeringAvailable = (obj["native_steering_available"] as? JsonPrimitive)?.content == "true",
                 feedbackToolAvailable = (obj["feedback_tool_available"] as? JsonPrimitive)?.content == "true",
+                hasPendingUserMessage = obj.objectOrNull("pending_user_message") != null,
                 feedback = obj.arrayOrNull("feedback")
                     ?.mapNotNull { (it as? JsonObject)?.let(FeedbackNote::fromWire) }
                     ?: emptyList(),

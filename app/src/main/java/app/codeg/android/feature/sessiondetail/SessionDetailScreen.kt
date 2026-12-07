@@ -679,7 +679,10 @@ fun SessionDetailScreen(
                 val steeredInline = ui.live?.segments.orEmpty()
                     .mapNotNullTo(HashSet()) { (it as? LiveSegment.Steer)?.noteId }
                 val stripNotes = ui.steeredNotes.filterNot { it.id in steeredInline }
-                if (ui.isInFlight && stripNotes.isNotEmpty()) {
+                // BOTH conditions, neither redundant (official): noteTurnOpen is the
+                // narrow server-confirmed window; isInFlight is the broad backstop for
+                // turn-end paths that clear only that flag.
+                if (stripNotes.isNotEmpty() && ui.noteTurnOpen && ui.isInFlight) {
                     SteeredNotesStrip(stripNotes)
                 }
                 ComposeBar(
@@ -705,7 +708,9 @@ fun SessionDetailScreen(
                     // tracks its delivery. Cleared only once the server has it AND the
                     // field still holds what was sent: a refusal (or an edit made while
                     // it was on the wire) leaves the text exactly where the user can see.
-                    onSendNote = if (ui.isInFlight && ui.steeringAvailable) {
+                    // Gate mirrors official: channel + the server-confirmed turn window
+                    // (`user_message` … turn end) + the optimistic in-flight backstop.
+                    onSendNote = if (ui.steeringAvailable && ui.noteTurnOpen && ui.isInFlight) {
                         {
                             val sent = draft
                             scope.launch {

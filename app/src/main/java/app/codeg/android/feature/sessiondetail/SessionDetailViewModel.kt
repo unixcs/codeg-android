@@ -929,6 +929,11 @@ class SessionDetailViewModel @Inject constructor(
                 live = builder.snapshot(),
                 liveFromReattach = false,
                 isInFlight = true,
+                // Official keeps the note channel SHUT through the optimistic window:
+                // isInFlight here covers connect and attach, during which the server has
+                // no turn to steer — and on the window's tail a note is accepted and then
+                // wiped unread by the turn's own `user_message`. Only that event reopens.
+                noteTurnOpen = false,
                 runStartedAt = System.currentTimeMillis(),
                 sendStatus = "Connecting…",
                 notice = null,
@@ -1233,6 +1238,13 @@ class SessionDetailViewModel @Inject constructor(
                                     // lands at once (native push) or waits for the agent
                                     // to pull it.
                                     steeringInstant = frame.snapshot.nativeSteeringAvailable,
+                                    // Official's mid-turn-attach opener: the frame proves a
+                                    // turn is actually running (a reattach can miss the
+                                    // one-shot `user_message` that normally opens the door).
+                                    // Pre-prompt handshake and idle frames fail the pending
+                                    // check — door stays shut through those.
+                                    noteTurnOpen = frame.snapshot.status == ConnectionStatus.PROMPTING &&
+                                        frame.snapshot.hasPendingUserMessage,
                                     // The server's note list is authoritative (it includes
                                     // notes other clients sent); merge keeps any local row
                                     // the wire hasn't echoed yet so it never flickers off.
@@ -1551,11 +1563,44 @@ class SessionDetailViewModel @Inject constructor(
             // server-side, so the tracking goes too.)
             is AcpEvent.UserMessage -> {
                 myPendingPullNotes.clear()
-                _ui.update {
-                    if (it.steeredNotes.isEmpty()) it else it.copy(steeredNotes = emptyList())
-                }
+                // noteTurnOpen = true: `user_message` is the only safe opener (official) —
+                // the server wipes notes accepted before it, so anything steered during the
+                // connect window is read by no one. The heal re-asks a channel read that
+                // lost the race with a fresh agent's `initialize`: a NEW conversation's
+                // first turn latches "no channel" at attach and would stay bolt-less for
+                // the whole turn (fork servers emit no `prompting` event, so the heal
+                // rides here — strictly after initialize wrote the flags).
+                _ui.update { it.copy(steeredNotes = emptyList(), noteTurnOpen = true) }
+                connectionId?.takeIf { !_ui.value.steeringAvailable }?.let(::syncSteeringChannel)
             }
             else -> Unit // session_started / user_prompt_sent / etc. are informational
+        }
+    }
+
+    /**
+     * Re-read the steering channel straight from the server (official `SessionNotes.sync`).
+     *
+     * `acp_connect` registers a fresh agent process as soon as it spawns, with its
+     * `initialize` — which writes the steering flags — still in flight. A read that
+     * beats it comes back "no channel" and, riding only attach frames, would keep the
+     * ⚡ off for the whole first turn of a new conversation. The REST snapshot re-asks.
+     * Only called while the offer is still shut, so it widens at most once per stale
+     * turn; a yes is never re-asked here (a revoked native channel narrows through the
+     * submit-result paths, never re-widens).
+     */
+    private fun syncSteeringChannel(conn: String) {
+        val c = client ?: return
+        viewModelScope.launch {
+            val snap = runCatching { c.sessionSnapshot(conn) }.getOrNull() ?: return@launch
+            // The answer describes the connection it was read on; a different one is the
+            // next frame's business.
+            if (connectionId != conn) return@launch
+            _ui.update {
+                it.copy(
+                    steeringAvailable = snap.nativeSteeringAvailable || snap.feedbackToolAvailable,
+                    steeringInstant = snap.nativeSteeringAvailable,
+                )
+            }
         }
     }
 
@@ -1575,6 +1620,9 @@ class SessionDetailViewModel @Inject constructor(
         _ui.update {
             it.copy(
                 isInFlight = false,
+                // Nothing left to steer — close the channel with the turn (official does
+                // the same on every turn-end path).
+                noteTurnOpen = false,
                 runStartedAt = null,
                 sendStatus = null,
                 pendingPermission = null,
@@ -2541,6 +2589,9 @@ class SessionDetailViewModel @Inject constructor(
                 live = builder.snapshot(),
                 liveFromReattach = false,
                 isInFlight = true,
+                // Optimistic window: note channel shut until the turn's `user_message`
+                // (same reason as the composer send path).
+                noteTurnOpen = false,
                 runStartedAt = System.currentTimeMillis(),
                 sendStatus = "Connecting…",
             )
@@ -4705,6 +4756,13 @@ data class SessionDetailUiState(
      *  whenever it next calls `check_user_feedback`, which may be never. Drives the
      *  strip's status copy so the wording never overpromises. */
     val steeringInstant: Boolean = false,
+    /** The server-confirmed window in which a steering note is safe to send: opened by
+     *  the turn's `user_message` (the server wipes notes accepted before it — official
+     *  offers nothing during the optimistic connect window for exactly this reason) or
+     *  by an attach frame proving the turn is running, closed with the turn. The
+     *  composer's note entry requires this AND [isInFlight]: several turn-end paths
+     *  clear only the latter. */
+    val noteTurnOpen: Boolean = false,
     /** Mid-turn steering notes for the turn running right now, in submit order —
      *  every row the user sent via ⚡ (this or another client) with whether it has
      *  reached the agent. Turn-scoped like the server: cleared when the next user
