@@ -17,12 +17,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -63,6 +66,14 @@ fun AskQuestionCard(
     val selections = remember(questions) { mutableStateMapOf<String, Set<String>>() }
     val otherText = remember(questions) { mutableStateMapOf<String, String>() }
     var submitting by remember(questions) { mutableStateOf(false) }
+    // Panel-presence state (port of web ask-question-card's `collapsed`): shrink
+    // the card to its header row so a long set stops squeezing the message list
+    // while the question stays pending and visible. `remember(questions)` doubles
+    // as the swap guard — a replacement set is a NEW blocking request and must be
+    // seen, so it always renders expanded. A failed submit remounts the card (the
+    // ViewModel re-seeds pendingQuestion after clearing it), which also
+    // re-expands — same outcome as the web card's error-path setCollapsed(false).
+    var collapsed by remember(questions) { mutableStateOf(false) }
 
     fun answered(q: QuestionSpec): Boolean {
         val sel = selections[q.id].orEmpty()
@@ -85,55 +96,72 @@ fun AskQuestionCard(
             Icon(Icons.Rounded.Forum, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.ask_needs_input_title), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                Text(stringResource(R.string.ask_needs_input_subtitle), fontSize = 12.sp, color = colors.textSecondary)
+                if (!collapsed) {
+                    Text(stringResource(R.string.ask_needs_input_subtitle), fontSize = 12.sp, color = colors.textSecondary)
+                }
             }
-        }
-
-        Column(
-            Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            for (q in questions) {
-                QuestionBlock(
-                    question = q,
-                    showHeader = questions.size > 1,
-                    selected = selections[q.id].orEmpty(),
-                    otherText = otherText[q.id].orEmpty(),
-                    onToggle = { label ->
-                        val cur = selections[q.id].orEmpty()
-                        selections[q.id] = if (q.multiSelect) {
-                            if (label in cur) cur - label else cur + label
-                        } else {
-                            if (label in cur) emptySet() else setOf(label)
-                        }
-                    },
-                    onOtherText = { otherText[q.id] = it },
+            // Collapse/expand chevron (web parity): expanded shows the down arrow
+            // (tap to collapse), collapsed shows the up arrow (tap to expand).
+            IconButton(
+                onClick = { collapsed = !collapsed },
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    if (collapsed) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = stringResource(if (collapsed) R.string.ask_expand else R.string.ask_collapse),
+                    tint = colors.textTertiary,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onSkip, enabled = !submitting) {
-                Text(stringResource(R.string.ask_skip), color = colors.textSecondary)
-            }
-            Box(Modifier.weight(1f))
-            Button(
-                onClick = {
-                    submitting = true
-                    onSubmit(buildAnswer(questions, selections, otherText))
-                },
-                enabled = canSubmit,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent,
-                    disabledContainerColor = colors.accent.copy(alpha = 0.4f),
-                    disabledContentColor = colors.onAccent.copy(alpha = 0.8f),
-                ),
+        if (!collapsed) {
+            Column(
+                Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (submitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
-                } else {
-                    Text(stringResource(R.string.ask_submit), fontWeight = FontWeight.SemiBold)
+                for (q in questions) {
+                    QuestionBlock(
+                        question = q,
+                        showHeader = questions.size > 1,
+                        selected = selections[q.id].orEmpty(),
+                        otherText = otherText[q.id].orEmpty(),
+                        onToggle = { label ->
+                            val cur = selections[q.id].orEmpty()
+                            selections[q.id] = if (q.multiSelect) {
+                                if (label in cur) cur - label else cur + label
+                            } else {
+                                if (label in cur) emptySet() else setOf(label)
+                            }
+                        },
+                        onOtherText = { otherText[q.id] = it },
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onSkip, enabled = !submitting) {
+                    Text(stringResource(R.string.ask_skip), color = colors.textSecondary)
+                }
+                Box(Modifier.weight(1f))
+                Button(
+                    onClick = {
+                        submitting = true
+                        onSubmit(buildAnswer(questions, selections, otherText))
+                    },
+                    enabled = canSubmit,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                        disabledContainerColor = colors.accent.copy(alpha = 0.4f),
+                        disabledContentColor = colors.onAccent.copy(alpha = 0.8f),
+                    ),
+                ) {
+                    if (submitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
+                    } else {
+                        Text(stringResource(R.string.ask_submit), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

@@ -894,6 +894,8 @@
     <string name="ask_submit">提交</string>
     <string name="ask_badge_multiple">多选</string>
     <string name="ask_badge_single">单选</string>
+    <string name="ask_collapse">折叠提问</string>
+    <string name="ask_expand">展开提问</string>
     <string name="ask_other">其他</string>
     <string name="ask_other_placeholder">输入你的回答…</string>
     <string name="perm_plan_subtitle">智能体希望按此计划继续。</string>

@@ -902,6 +902,8 @@
     <string name="ask_submit">Submit</string>
     <string name="ask_badge_multiple">Multiple</string>
     <string name="ask_badge_single">Single</string>
+    <string name="ask_collapse">Collapse question</string>
+    <string name="ask_expand">Expand question</string>
     <string name="ask_other">Other</string>
     <string name="ask_other_placeholder">Type your answer…</string>
     <string name="perm_plan_subtitle">The agent wants to proceed with this plan.</string>
