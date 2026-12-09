@@ -405,7 +405,9 @@ class SessionArtifactsTest {
             ),
         )
         val arts = SessionArtifacts.derive(turns, workingDir = null)
-        assertEquals(listOf("/root/a.htm", "/root/real.html"), arts.map { it.path })
+        // derive sorts by lastSeen DESC (latest-mentioned first), so the paths
+        // come back in reverse text order — not the text's own order.
+        assertEquals(listOf("/root/real.html", "/root/a.htm"), arts.map { it.path })
     }
 }
 
