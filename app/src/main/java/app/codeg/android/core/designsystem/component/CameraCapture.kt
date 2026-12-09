@@ -78,10 +78,11 @@ fun rememberCameraCapture(onCaptured: (Uri) -> Unit): () -> Unit {
         runCatching {
             // Checked at TAP time, not composition time: a grant made in
             // Settings or via the dialog must be honored on the next tap.
-            if (ContextCompat.checkSelfPermission(context, Manifest.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            // CAMERA lives on the nested Manifest.permission class, not Manifest.
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                 startCapture()
             } else {
-                permissionLauncher.launch(Manifest.CAMERA)
+                permissionLauncher.launch(Manifest.permission.CAMERA)
             }
         }
     }
