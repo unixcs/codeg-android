@@ -40,6 +40,10 @@ import kotlinx.serialization.json.JsonObject
  *     verbs only — no generic abs-path scan, too noisy for shell output), and
  *     assistant text is mined for document-family absolute paths as a fallback
  *     net that no creation method can dodge.
+ *  4. fengx.61 (user report: an HTML report converted by a shell python script
+ *     never showed): html/htm join the assistant-text doc family — conversion
+ *     scripts don't echo wrote-to verbs, so the summary line is the only
+ *     remaining path source (see [docAbsPath]).
  */
 enum class ArtifactOp { ADDED, MODIFIED, DELETED }
 
@@ -349,9 +353,16 @@ object SessionArtifacts {
      *  lookbehind: prose mentions of relative paths or random code files are
      *  far too noisy to trust. The lookbehind rejects BOTH the scheme slashes
      *  (`://`) AND a URL's path slash (`example.com/a.pdf` — the `/a.pdf`
-     *  candidate is preceded by a word char), so links can't leak in. */
+     *  candidate is preceded by a word char), so links can't leak in.
+     *
+     *  fengx.61 (user report: an HTML report built by a shell python script
+     *  never showed): html/htm join the family — a converted report is exactly
+     *  the artifact the card exists for, and the shell output of conversion
+     *  scripts rarely echoes the wrote-to verbs, so the summary line ("文件：
+     *  /root/x.html") is the only path source left. Backticked paths still
+     *  match: a backtick isn't in the lookbehind set nor the excluded chars. */
     private val docAbsPath =
-        Regex("""(?<![:/\w])/[^\s"'`(){}\[\]!?,;:，。；：！？（）「」『』《》、]+\.(?:docx|doc|xlsx|xls|pptx|ppt|pdf)(?![.\w])""")
+        Regex("""(?<![:/\w])/[^\s"'`(){}\[\]!?,;:，。；：！？（）「」『』《》、]+\.(?:docx|doc|xlsx|xls|pptx|ppt|pdf|html|htm)(?![.\w])""")
 
     private fun mineDocPaths(text: String?): List<String> {
         if (text.isNullOrEmpty()) return emptyList()

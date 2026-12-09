@@ -366,6 +366,47 @@ class SessionArtifactsTest {
         val arts = SessionArtifacts.derive(turns, workingDir = null)
         assertEquals(listOf("/w/o.docx"), arts.map { it.path })
     }
+
+    /** fengx.61 (user report): an HTML report converted by a shell python script
+     *  whose output echoes no wrote-to verb — only the assistant's summary line
+     *  names it ("文件：`/root/x.html`"), backticks and fullwidth parens and
+     *  all. html/htm join the mined doc family; the URL-proofing must survive
+     *  (`example.com/preview.html` still stays out). */
+    @Test
+    fun `assistant-reported html from a shell conversion becomes an artifact`() {
+        val turns = listOf(
+            turn(
+                listOf(
+                    use("1", "bash", """{"command":"cd /tmp/work && python3 md2html.py"}"""),
+                    ContentBlock.ToolResult(id = "1", outputPreview = "exit 0", isError = false),
+                    ContentBlock.Text(
+                        "HTML 报告已生成。\n文件：`/root/bot-compare-2026-12-09.html`（50.7 KB，单文件、零外部依赖，双击即可离线打开）\n" +
+                            "- 同目录仍保留 Markdown 源：`/root/bot-compare-2026-12-09.md`。预览见 https://example.com/preview.html。",
+                    ),
+                ),
+            ),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/root/bot-compare-2026-12-09.html"), arts.map { it.path })
+        assertEquals("html", arts[0].ext)
+        assertTrue(arts[0].isDocLike)
+        assertEquals(ArtifactOp.ADDED, arts[0].op)
+    }
+
+    /** htm works too; `.htmlx`-style longer tokens must not match — the same
+     *  `(?![.\w])` guard the office family relies on. */
+    @Test
+    fun `htm extension matches and longer tokens do not`() {
+        val turns = listOf(
+            turn(
+                listOf(
+                    ContentBlock.Text("已生成：/root/a.htm 和 /root/b.htmlx；正式页面是 /root/real.html。"),
+                ),
+            ),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = null)
+        assertEquals(listOf("/root/a.htm", "/root/real.html"), arts.map { it.path })
+    }
 }
 
 private fun jsonStr(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
