@@ -681,16 +681,26 @@ fun TaskHubScreen(
     // 批v161 P3=B: the toolbar's 总览 entry — a full-screen glance at all four
     // statuses. It is a modal overlay, not a layout: closing it returns to
     // whatever shape the user chose.
+    // fengx.65（主人 2026-12-11 反馈）: anything opened FROM the overview must
+    // return to it — the owner keeps this board resident. overviewOpen is
+    // rememberSaveable, so it rides the destination's saved state through a
+    // push; clearing it here (pre-fengx.65) is exactly why every jump lost the
+    // overview on return.
     if (overviewOpen) {
         TaskBoardOverviewDialog(
             board = board,
             onDismiss = { overviewOpen = false },
             onOpenDetail = { entry ->
-                overviewOpen = false
+                // The detail sheet (below) composes after this dialog, so it
+                // stacks ON TOP of the open overview; dismissing it reveals the
+                // overview again. The ✕ / scrim / back is the only explicit close.
                 detailKey = entry.serverId to entry.task.id
             },
             onOpenConversation = { serverId, conversationId ->
-                overviewOpen = false
+                // No explicit close: the dialog leaves composition while the
+                // session detail is pushed (windows dismiss on leave without
+                // firing onDismiss), and popping back re-enters this composition
+                // with overviewOpen still true — the overview restores itself.
                 onOpenSession(serverId, conversationId)
             },
         )

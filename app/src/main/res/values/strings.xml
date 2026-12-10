@@ -912,6 +912,8 @@
     <string name="ask_other_placeholder">Type your answer…</string>
     <string name="perm_plan_subtitle">The agent wants to proceed with this plan.</string>
     <string name="perm_permission_subtitle">The agent needs permission to continue.</string>
+    <string name="perm_collapse">Collapse request</string>
+    <string name="perm_expand">Expand request</string>
     <string name="interactive_expand_fullscreen">View fullscreen</string>
     <string name="interactive_collapse_fullscreen">Back to card</string>
     <string name="toolcall_failed_count">%1$d failed</string>

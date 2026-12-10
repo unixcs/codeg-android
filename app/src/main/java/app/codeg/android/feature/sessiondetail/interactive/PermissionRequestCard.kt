@@ -10,17 +10,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.component.CodeBlock
 import app.codeg.android.core.designsystem.diff.DiffView
@@ -58,8 +68,10 @@ fun PermissionRequestCard(
     options: List<PermissionOption>,
     onRespond: (String) -> Unit,
     modifier: Modifier = Modifier,
-    /** Non-null renders the header expand button — only the plan branch passes
-     *  it (a long plan is unreadable under the 300dp strip cap). */
+    /** The plan branch passes this from the screen (批v160: a long plan is
+     *  unreadable under the 300dp strip cap, and the screen has a markdown-only
+     *  fullscreen dialog for it). When null — every general permission shape —
+     *  the card expands itself in-place instead (fengx.65, below). */
     onExpandFullscreen: (() -> Unit)? = null,
 ) {
     val colors = CodegTheme.colors
@@ -68,6 +80,20 @@ fun PermissionRequestCard(
     // the question and the options first; the wire payload is noise until asked
     // for (web permission-dialog keeps its raw view behind the same principle).
     var rawExpanded by remember(parsed.jsonPreview) { mutableStateOf(false) }
+    // fengx.65 (主人 2026-12-11 反馈): the ask card got fold + fullscreen in
+    // fengx.60/.63, but the red-exclamation permission card never did — a long
+    // request squeezed under the interactive strip's 35% cap with the body's own
+    // 300dp cap and no escape. Same shape as the ask card: collapse to the
+    // header row, or swap the whole card into a fullscreen dialog over the SAME
+    // submitting state. `remember(jsonPreview)` doubles as the swap guard — a
+    // replacement request is a NEW blocking prompt and renders fresh/expanded.
+    var collapsed by remember(parsed.jsonPreview) { mutableStateOf(false) }
+    var fullscreen by remember(parsed.jsonPreview) { mutableStateOf(false) }
+    val respond: (PermissionOption) -> Unit = { option ->
+        submitting = option.optionId
+        fullscreen = false
+        onRespond(option.optionId)
+    }
     val accent = colors.accent
 
     Column(
@@ -89,11 +115,13 @@ fun PermissionRequestCard(
             )
             Column(Modifier.weight(1f)) {
                 Text(parsed.title.ifBlank { stringResource(R.string.perm_request_title) }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                Text(
-                    if (parsed.isPlan) stringResource(R.string.perm_plan_subtitle) else stringResource(R.string.perm_permission_subtitle),
-                    fontSize = 12.sp,
-                    color = colors.textSecondary,
-                )
+                if (!collapsed) {
+                    Text(
+                        if (parsed.isPlan) stringResource(R.string.perm_plan_subtitle) else stringResource(R.string.perm_permission_subtitle),
+                        fontSize = 12.sp,
+                        color = colors.textSecondary,
+                    )
+                }
             }
             if (!parsed.isPlan) {
                 Text(
@@ -106,67 +134,91 @@ fun PermissionRequestCard(
                         .padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
-            onExpandFullscreen?.let { onExpand ->
-                IconButton(onClick = onExpand, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        Icons.Rounded.OpenInFull,
-                        contentDescription = stringResource(R.string.interactive_expand_fullscreen),
-                        tint = colors.textTertiary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+            // Fullscreen expand (fengx.65, ask-card parity): offered collapsed or
+            // not — from the shrunk card it's the direct way to see everything.
+            // The plan branch keeps the screen's markdown-only dialog; the general
+            // shapes expand in-place (PermissionFullscreenDialog below).
+            val expandAction = onExpandFullscreen ?: { fullscreen = true }
+            IconButton(onClick = expandAction, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    Icons.Rounded.OpenInFull,
+                    contentDescription = stringResource(R.string.interactive_expand_fullscreen),
+                    tint = colors.textTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-        }
-
-        // Body. The structured shapes (command / diff / plan) render directly; the
-        // raw-JSON fallback collapses to two lines until expanded. Whatever shows
-        // here scrolls under a fixed cap so the options below can never be pushed
-        // off-screen.
-        val scrolls = rawExpanded || parsed.diffFiles.isNotEmpty() || parsed.planMarkdown != null ||
-            parsed.planEntries.size > 4 || parsed.allowedPrompts.size > 4
-        Column(
-            modifier = if (scrolls) Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()) else Modifier,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (!parsed.hasStructuredBody) {
-                if (rawExpanded) {
-                    CodeBlock(code = parsed.jsonPreview, language = "json")
-                    Text(
-                        stringResource(R.string.perm_details_collapse),
-                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { rawExpanded = false }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                } else {
-                    RawJsonSummary(parsed.jsonPreview, onExpand = { rawExpanded = true })
-                }
-            } else {
-                PermissionBody(parsed)
-            }
-        }
-
-        // Option buttons — compact pills in a wrapping row (批v160): the old
-        // full-width stack could overflow the bottomBar under the IME and leave
-        // exactly one option visible.
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (option in options) {
-                OptionPill(
-                    option = option,
-                    submitting = submitting == option.optionId,
-                    enabled = submitting == null,
-                    onClick = {
-                        submitting = option.optionId
-                        onRespond(option.optionId)
-                    },
+            // Collapse/expand chevron (ask-card parity): expanded shows the down
+            // arrow (tap to collapse), collapsed the up arrow (tap to expand).
+            IconButton(onClick = { collapsed = !collapsed }, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    if (collapsed) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = stringResource(if (collapsed) R.string.perm_expand else R.string.perm_collapse),
+                    tint = colors.textTertiary,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
+
+        // Collapsed (fengx.65) shrinks to the header row — the request stays
+        // pending and visible without squeezing the message list.
+        if (!collapsed) {
+            // Body. The structured shapes (command / diff / plan) render directly;
+            // the raw-JSON fallback collapses to two lines until expanded. Whatever
+            // shows here scrolls under a fixed cap so the options below can never
+            // be pushed off-screen.
+            val scrolls = rawExpanded || parsed.diffFiles.isNotEmpty() || parsed.planMarkdown != null ||
+                parsed.planEntries.size > 4 || parsed.allowedPrompts.size > 4
+            Column(
+                modifier = if (scrolls) Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()) else Modifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!parsed.hasStructuredBody) {
+                    if (rawExpanded) {
+                        CodeBlock(code = parsed.jsonPreview, language = "json")
+                        Text(
+                            stringResource(R.string.perm_details_collapse),
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = accent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { rawExpanded = false }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    } else {
+                        RawJsonSummary(parsed.jsonPreview, onExpand = { rawExpanded = true })
+                    }
+                } else {
+                    PermissionBody(parsed)
+                }
+            }
+
+            // Option buttons — compact pills in a wrapping row (批v160): the old
+            // full-width stack could overflow the bottomBar under the IME and leave
+            // exactly one option visible.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (option in options) {
+                    OptionPill(
+                        option = option,
+                        submitting = submitting == option.optionId,
+                        enabled = submitting == null,
+                        onClick = { respond(option) },
+                    )
+                }
+            }
+        }
+    }
+
+    if (fullscreen) {
+        PermissionFullscreenDialog(
+            parsed = parsed,
+            options = options,
+            submitting = submitting,
+            onRespond = respond,
+            onDismiss = { fullscreen = false },
+        )
     }
 }
 
@@ -300,6 +352,110 @@ private fun OptionPill(option: PermissionOption, submitting: Boolean, enabled: B
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.onAccent)
             } else {
                 Text(option.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/**
+ * 全屏查看并作答（fengx.65，主人 2026-12-11 反馈；AskFullscreenDialog 范式）：
+ * 交互条被产物卡压到约 35% 屏高、卡体又有 300dp 滚动帽时，长命令/长 diff/长
+ * 选项集的底部够不着——右上角 ⤢ 把整张卡搬进全屏 Dialog，完整请求内容与全部
+ * 选项一屏可见，并可直接在全屏里作答。与紧凑卡共用同一份 submitting 状态：
+ * 提交即收起全屏，转圈交回紧凑卡的按钮。仅非计划类授权卡走这里（计划类沿用
+ * 屏上的 markdown 全屏查看弹窗）。
+ */
+@Composable
+private fun PermissionFullscreenDialog(
+    parsed: ParsedPermission,
+    options: List<PermissionOption>,
+    submitting: String?,
+    onRespond: (PermissionOption) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = CodegTheme.colors
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = colors.bg) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Rounded.CloseFullscreen,
+                            contentDescription = stringResource(R.string.interactive_collapse_fullscreen),
+                            tint = colors.textSecondary,
+                        )
+                    }
+                    Icon(
+                        if (parsed.isPlan) Icons.AutoMirrored.Rounded.Assignment else Icons.Rounded.GppMaybe,
+                        contentDescription = null,
+                        tint = if (parsed.isPlan) colors.accent else colors.danger,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            parsed.title.ifBlank { stringResource(R.string.perm_request_title) },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            if (parsed.isPlan) stringResource(R.string.perm_plan_subtitle) else stringResource(R.string.perm_permission_subtitle),
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+                // Full body — no 300dp cap here. Raw-JSON shapes show the whole
+                // payload directly: the peek/expand toggle only exists on the
+                // compact card, where it saves strip space.
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (parsed.hasStructuredBody) {
+                        PermissionBody(parsed)
+                    } else {
+                        CodeBlock(code = parsed.jsonPreview, language = "json")
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    for (option in options) {
+                        OptionPill(
+                            option = option,
+                            submitting = submitting == option.optionId,
+                            enabled = submitting == null,
+                            onClick = { onRespond(option) },
+                        )
+                    }
+                }
             }
         }
     }
