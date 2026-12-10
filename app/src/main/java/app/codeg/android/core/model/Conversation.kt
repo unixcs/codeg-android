@@ -112,6 +112,19 @@ data class ConversationTurnsPage(
     val prefixHashBeforeIndex: String,
 )
 
+/**
+ * Every turn above the loaded window, cut down to what the message navigator needs
+ * (Rust `ConversationOutline`, server 0.41.3+): `turns[i]` is global turn `i`; a user
+ * turn keeps its first text, an assistant turn only its tool calls. [prefixHash]
+ * fingerprints all of [turns], to prove they are the window's prefix.
+ */
+@Serializable
+data class ConversationOutline(
+    val turns: List<MessageTurn> = emptyList(),
+    val turnsTotal: Int = 0,
+    val prefixHash: String = "",
+)
+
 /** Returned by `acp_find_connection_for_conversation` when a live ACP
  * connection already owns a conversation. */
 @Serializable

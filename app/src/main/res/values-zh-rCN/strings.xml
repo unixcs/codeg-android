@@ -883,9 +883,12 @@
     <string name="common_close">关闭</string>
     <string name="common_move_up">上移</string>
     <string name="common_move_down">下移</string>
-    <string name="session_toc_open">消息列表</string>
+    <string name="session_toc_open">消息导航</string>
     <string name="session_toc_total">%1$d 条</string>
     <string name="session_toc_image">[图片]</string>
+    <string name="session_toc_loading_earlier">正在加载更早的消息…</string>
+    <string name="session_toc_load_earlier">加载更早的消息</string>
+    <string name="session_toc_running">运行中…</string>
 
     <!-- ===== Session Detail · Ask / Permission / Tool / Plan / Timeline ===== -->
     <string name="ask_needs_input_title">智能体需要你的输入</string>

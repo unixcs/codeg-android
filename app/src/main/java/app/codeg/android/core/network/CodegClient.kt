@@ -31,6 +31,7 @@ import app.codeg.android.core.model.WorkTaskInfo
 import app.codeg.android.core.model.WorkTaskTemplateInfo
 import app.codeg.android.core.model.WorkTaskWire
 import app.codeg.android.core.model.ConversationConnectionInfo
+import app.codeg.android.core.model.ConversationOutline
 import app.codeg.android.core.model.ForkResult
 import app.codeg.android.core.model.ConversationDetail
 import app.codeg.android.core.model.ConversationTurnsPage
@@ -360,6 +361,22 @@ class CodegClient(
         sendDecoded(
             "create_conversation", encode(CreateConversationBody(folderId, agentType, title)),
             Int.serializer(),
+        )
+
+    /**
+     * The history above [beforeIndex], cut to what the message navigator needs
+     * (`get_folder_conversation_outline`, server 0.41.3+ web parity). The caller must
+     * verify [ConversationOutline.prefixHash] against the loaded window's seam
+     * ([MessageNav.outlinePrefix]) before trusting the positions it names.
+     */
+    suspend fun conversationOutline(id: Int, beforeIndex: Int): ConversationOutline =
+        sendDecoded(
+            "get_folder_conversation_outline",
+            buildJsonObject {
+                put("conversationId", id)
+                put("beforeIndex", beforeIndex)
+            }.toString(),
+            ConversationOutline.serializer(),
         )
 
     /**

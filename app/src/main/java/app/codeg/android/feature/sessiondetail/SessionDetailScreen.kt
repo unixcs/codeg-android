@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -419,20 +420,28 @@ fun SessionDetailScreen(
     var showFullscreenEditor by rememberSaveable { mutableStateOf(false) }
     // Set when the user jumps from the TOC; drives a 1s highlight flash on the target row.
     var highlightedNodeId by remember { mutableStateOf<String?>(null) }
-    // TOC entries: one per user message — ordinal, up-to-80-char preview of the first text
-    // block ("[Image]" for image-only), and compact relative time. Derived from nodes so it
-    // always matches what the timeline actually rendered.
-    val tocEntries = remember(nodes) {
-        nodes.mapIndexedNotNull { idx, node ->
-            val turn = (node.content as? NodeContent.User)?.turn ?: return@mapIndexedNotNull null
-            val preview = turn.blocks.mapNotNull { (it as? ContentBlock.Text)?.text }
-                .firstOrNull { it.isNotBlank() }?.trim()?.take(80)
-            TocEntry(index = idx, node = node, preview = preview, timestamp = turn.timestamp)
+    // 批v203 D7 (official MessageNav port): one entry per user message across the WHOLE
+    // conversation, numbered 1..N like the web's 消息导航. The loaded tail window (120
+    // turns) can hold none at all in a tool-heavy session (dell pi session 411: 1745
+    // turns, 20 user messages, 19 of them above the window) — those come from the
+    // server outline, fingerprint-proven against the window's seam before the
+    // positions it names are trusted.
+    val above = remember(ui.outline, ui.turnsOffset, ui.windowPrefixHash) {
+        val ready = ui.outline as? OutlineState.Ready
+        val offset = ui.turnsOffset
+        if (ready != null && offset != null) {
+            MessageNav.outlinePrefix(ready.outline, offset, ui.windowPrefixHash)
+        } else {
+            null
         }
+    }
+    val navEntries = remember(above, ui.turns, ui.pendingUserTurns) {
+        MessageNav.entries(above.orEmpty(), ui.turns + ui.pendingUserTurns)
     }
     // 批v203 (D7, official MessageNavSheet): the entry the sheet marks as being read —
     // the last user message at or above the viewport's top, tracked live while the
-    // sheet is open (a static viewport keeps it stable).
+    // sheet is open (a static viewport keeps it stable). Entries above the window are
+    // not rendered yet, so they can never be the one being read.
     val currentTocNodeId by remember(showToc) {
         derivedStateOf {
             if (!showToc) return@derivedStateOf null
@@ -440,7 +449,10 @@ fun SessionDetailScreen(
                 ?: return@derivedStateOf null
             val firstIdx = nodes.indexOfFirst { it.id == first }
             if (firstIdx < 0) return@derivedStateOf null
-            tocEntries.lastOrNull { it.index <= firstIdx }?.node?.id
+            navEntries.lastOrNull { e ->
+                val idx = nodes.indexOfFirst { it.id == e.turnId }
+                idx in 0..firstIdx
+            }?.turnId
         }
     }
 
@@ -500,6 +512,19 @@ fun SessionDetailScreen(
             delay(1000)
             highlightedNodeId = null
         }
+    }
+    // The navigator's jump: scroll once the target row is drawn (after paging, if it had
+    // to) and flash-highlight it like a direct jump. Not consumed until found — the
+    // effect re-runs as nodes grow, so a jump whose rows are still materializing isn't
+    // dropped.
+    LaunchedEffect(ui.scrollToTurn, nodes.size) {
+        val target = ui.scrollToTurn ?: return@LaunchedEffect
+        val idx = nodes.indexOfFirst { it.id == target.turnId }
+        if (idx < 0) return@LaunchedEffect
+        stick = false
+        scope.launch { listState.animateScrollToItem(idx) }
+        highlightedNodeId = target.turnId
+        viewModel.consumeScrollToTurn()
     }
 
     val title = when {
@@ -726,7 +751,12 @@ fun SessionDetailScreen(
                     onAttach = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     onCamera = cameraCapture,
                     onMention = { showAgentMention = true },
-                    onTocClick = if (tocEntries.isNotEmpty()) ({ showToc = true }) else null,
+                    onTocClick = if (navEntries.isNotEmpty() || ((ui.turnsOffset ?: 0) > 0 && ui.outlineSupported)) {
+                        {
+                            viewModel.loadOutline()
+                            showToc = true
+                        }
+                    } else null,
                     onExpandClick = { showFullscreenEditor = true },
                     canSendOverride = ui.attachments.isNotEmpty() || ui.fileAttachments.isNotEmpty(),
                     sendBlocked = ui.forking,
@@ -905,11 +935,16 @@ fun SessionDetailScreen(
     }
 
     if (showToc) MessageTocSheet(
-        entries = tocEntries,
-        currentNodeId = currentTocNodeId,
-        onJump = { id ->
+        entries = navEntries,
+        numbered = !ui.canLoadOlder || above != null,
+        outline = ui.outline,
+        hasEarlier = ui.canLoadOlder && ui.outlineSupported,
+        currentTurnId = currentTocNodeId,
+        running = ui.isInFlight,
+        onRetryEarlier = viewModel::loadOutline,
+        onPick = { entry ->
             showToc = false
-            jumpToMessage(id)
+            viewModel.revealTurn(entry.turnId, entry.turnIndex)
         },
         onDismiss = { showToc = false },
     )
@@ -947,34 +982,37 @@ fun SessionDetailScreen(
     )
 }
 
-/** One row in the message TOC: the timeline index of a user message plus a preview. */
-private data class TocEntry(
-    val index: Int,
-    val node: TimelineNode,
-    val preview: String?,
-    val timestamp: Instant,
-)
-
-/** Bottom sheet listing every user message in order; tapping one scrolls the transcript
- *  to it and flash-highlights the row. Hidden entirely when there are no user messages.
- *  批v203 (D7, official MessageNav format): header carries the total count and the
- *  message currently in view is marked — accent row wash + filled number chip — with
- *  the sheet opening scrolled onto it. Fork keeps its right-corner entry and the
- *  preview/time rows official's sheet lacks. */
+/** Bottom sheet listing every user message in order, numbered across the whole
+ *  conversation; tapping one takes the transcript there — paging the history in first
+ *  for one above what's loaded — and flash-highlights the row. The message currently in
+ *  view is marked (accent row wash + filled chip) and the sheet opens on it.
+ *  批v203 (D7, official MessageNav port): rows above the loaded tail window come from
+ *  the outline; while that's unproven the numbers would start in the wrong place, so
+ *  rows show bullets and an "earlier messages" row stands in (spinner, or retry after a
+ *  failed read). Fork keeps its right-corner entry, image-only fallback and the
+ *  content-bound height official's sheet lacks. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MessageTocSheet(
-    entries: List<TocEntry>,
-    currentNodeId: String?,
-    onJump: (String) -> Unit,
+    entries: List<MessageNavEntry>,
+    /** Ordinals are trusted: nothing sits above the loaded window, or the outline proved it. */
+    numbered: Boolean,
+    outline: OutlineState,
+    /** Older history exists that the outline would add. */
+    hasEarlier: Boolean,
+    currentTurnId: String?,
+    running: Boolean,
+    onRetryEarlier: () -> Unit,
+    onPick: (MessageNavEntry) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = CodegTheme.colors
     val listState = rememberLazyListState()
-    LaunchedEffect(currentNodeId, entries.size) {
+    val earlierRow = hasEarlier && outline !is OutlineState.Ready
+    LaunchedEffect(currentTurnId, entries.size, earlierRow) {
         // Open on the message being read (official behavior).
-        val idx = entries.indexOfFirst { it.node.id == currentNodeId }.takeIf { it >= 0 } ?: entries.lastIndex
-        if (idx > 0) listState.scrollToItem(idx)
+        val idx = entries.indexOfFirst { it.turnId == currentTurnId }.takeIf { it >= 0 } ?: entries.lastIndex
+        if (idx > 0) listState.scrollToItem(idx + if (earlierRow) 1 else 0)
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Row(
@@ -989,11 +1027,13 @@ private fun MessageTocSheet(
                 color = colors.textPrimary,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                stringResource(R.string.session_toc_total, entries.size),
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textTertiary,
-            )
+            if (numbered) {
+                Text(
+                    stringResource(R.string.session_toc_total, entries.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textTertiary,
+                )
+            }
         }
         LazyColumn(
             // Content-bound height: a 2-entry TOC shouldn't stretch into a full-height sheet.
@@ -1001,19 +1041,64 @@ private fun MessageTocSheet(
             state = listState,
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            itemsIndexed(entries, key = { _, e -> e.node.id }) { ordinal, entry ->
-                val current = entry.node.id == currentNodeId
+            if (earlierRow) {
+                item(key = "earlier") {
+                    when (outline) {
+                        OutlineState.Failed -> Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onRetryEarlier)
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                stringResource(R.string.session_toc_load_earlier),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.accent,
+                            )
+                        }
+                        else -> Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                color = colors.accent,
+                                strokeWidth = 1.5.dp,
+                            )
+                            Text(
+                                stringResource(R.string.session_toc_loading_earlier),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+            items(entries, key = { it.turnId }) { entry ->
+                val current = entry.turnId == currentTurnId
+                val last = entry === entries.last()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(if (current) colors.accent.copy(alpha = 0.1f) else Color.Transparent)
-                        .clickable { onJump(entry.node.id) }
+                        .clickable { onPick(entry) }
                         .padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "${ordinal + 1}",
+                        if (numbered) "${entry.ordinal}" else "•",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (current) colors.onAccent else colors.textSecondary,
                         modifier = Modifier
@@ -1023,17 +1108,17 @@ private fun MessageTocSheet(
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                     Text(
-                        entry.preview ?: stringResource(R.string.session_toc_image),
+                        entry.label ?: stringResource(R.string.session_toc_image),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary,
+                        color = if (entry.label != null) colors.textPrimary else colors.textTertiary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        RelativeTime.compact(entry.timestamp),
+                        if (running && last) stringResource(R.string.session_toc_running) else RelativeTime.compact(entry.sentAt),
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
+                        color = if (running && last) colors.accent else colors.textTertiary,
                     )
                 }
             }

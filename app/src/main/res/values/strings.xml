@@ -891,9 +891,12 @@
     <string name="common_close">Close</string>
     <string name="common_move_up">Move up</string>
     <string name="common_move_down">Move down</string>
-    <string name="session_toc_open">Message list</string>
+    <string name="session_toc_open">Message navigation</string>
     <string name="session_toc_total">%1$d messages</string>
     <string name="session_toc_image">[Image]</string>
+    <string name="session_toc_loading_earlier">Loading earlier messages…</string>
+    <string name="session_toc_load_earlier">Load earlier messages</string>
+    <string name="session_toc_running">Running…</string>
 
     <!-- ===== Session Detail · Ask / Permission / Tool / Plan / Timeline ===== -->
     <string name="ask_needs_input_title">The agent needs your input</string>

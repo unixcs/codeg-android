@@ -483,6 +483,8 @@ class SessionDetailViewModel @Inject constructor(
                             windowPrefixHash = detail.prefixHash,
                             assistantTurnsBeforeOffset = detail.assistantTurnsBeforeOffset,
                             userTurnsBeforeOffset = detail.userTurnsBeforeOffset,
+                            outlineSupported = detail.userTurnsBeforeOffset != null,
+                            outline = OutlineState.Idle,
                             sessionStats = detail.sessionStats,
                             externalId = detail.summary.externalId,
                             agent = detail.summary.agentType,
@@ -1837,6 +1839,8 @@ class SessionDetailViewModel @Inject constructor(
                 windowPrefixHash = d.prefixHash,
                 assistantTurnsBeforeOffset = d.assistantTurnsBeforeOffset,
                 userTurnsBeforeOffset = d.userTurnsBeforeOffset,
+                outlineSupported = d.userTurnsBeforeOffset != null,
+                outline = OutlineState.Idle,
                 sessionStats = d.sessionStats ?: it.sessionStats,
                 summary = d.summary,
             )
@@ -1912,6 +1916,100 @@ class SessionDetailViewModel @Inject constructor(
             _ui.update { it.copy(loadingOlder = false) }
         }
     }
+
+    private var outlineJob: Job? = null
+    private var revealJob: Job? = null
+
+    /**
+     * 批v203 D7: read the history above the window for the message navigator — once, and
+     * again only when what was read no longer proves to be the window's prefix (the
+     * history was rewritten). Pages prepended since only shrink what it has to cover,
+     * so it stays good.
+     */
+    fun loadOutline() {
+        val c = client ?: return
+        val id = conversationId ?: return
+        val state = _ui.value
+        val offset = state.turnsOffset ?: return // legacy full transcript — nothing older
+        if (offset <= 0 || !state.outlineSupported || outlineJob?.isActive == true) return
+        (state.outline as? OutlineState.Ready)?.let { ready ->
+            if (MessageNav.outlinePrefix(ready.outline, offset, state.windowPrefixHash) != null) return
+        }
+        _ui.update { it.copy(outline = OutlineState.Loading) }
+        outlineJob = viewModelScope.launch {
+            val outline = runCatching { c.conversationOutline(id, offset) }.getOrNull()
+            _ui.update {
+                val now = it.turnsOffset
+                it.copy(
+                    outline = when {
+                        outline == null -> OutlineState.Failed
+                        // A read that doesn't join the window it was asked for is no use.
+                        now != null && MessageNav.outlinePrefix(outline, now, it.windowPrefixHash) == null -> OutlineState.Failed
+                        else -> OutlineState.Ready(outline)
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Take the transcript to [turnId] (批v203 D7 navigator jump): page the history in
+     * through [turnIndex] first when it sits above the window, then scroll there. The
+     * latest jump wins — an earlier one still paging is dropped.
+     */
+    fun revealTurn(turnId: String, turnIndex: Int?) {
+        revealJob?.cancel()
+        val loadedNow = _ui.value.turns.any { it.id == turnId } || _ui.value.pendingUserTurns.any { it.id == turnId }
+        if (turnIndex == null || loadedNow) {
+            _ui.update { it.copy(scrollToTurn = TurnScroll(turnId, (it.scrollToTurn?.epoch ?: 0) + 1), revealingTurnId = null) }
+            return
+        }
+        val c = client ?: return
+        val id = conversationId ?: return
+        _ui.update { it.copy(revealingTurnId = turnId) }
+        revealJob = viewModelScope.launch {
+            try {
+                while (true) {
+                    val offset = _ui.value.turnsOffset ?: break
+                    if (offset <= turnIndex) break
+                    val seqAtFetch = windowOpSeq
+                    _ui.update { it.copy(loadingOlder = true) }
+                    val page = runCatching {
+                        c.conversationTurnsPage(id, beforeIndex = offset, limit = maxOf(offset - turnIndex, OLDER_TURNS_PAGE_SIZE))
+                    }.getOrNull()
+                    if (windowOpSeq != seqAtFetch) break
+                    _ui.update { it.copy(loadingOlder = false) }
+                    if (page == null) break
+                    val seam = _ui.value.windowPrefixHash
+                    val joins = page.turnsOffset + page.turns.size == offset &&
+                        seam != null && page.prefixHashBeforeIndex == seam
+                    if (!joins) {
+                        reloadTailWindow()
+                        break
+                    }
+                    windowOpSeq++
+                    _ui.update {
+                        it.copy(
+                            turns = page.turns + it.turns,
+                            turnsOffset = page.turnsOffset,
+                            turnsTotal = page.turnsTotal,
+                            windowPrefixHash = page.prefixHash,
+                            assistantTurnsBeforeOffset = page.assistantTurnsBeforeOffset,
+                            userTurnsBeforeOffset = page.userTurnsBeforeOffset,
+                        )
+                    }
+                }
+                if (_ui.value.turns.any { it.id == turnId }) {
+                    _ui.update { it.copy(scrollToTurn = TurnScroll(turnId, (it.scrollToTurn?.epoch ?: 0) + 1)) }
+                }
+            } finally {
+                _ui.update { st -> (if (st.revealingTurnId == turnId) st.copy(revealingTurnId = null) else st).copy(loadingOlder = false) }
+            }
+        }
+    }
+
+    /** The screen has scrolled to the navigator's target. */
+    fun consumeScrollToTurn() = _ui.update { if (it.scrollToTurn == null) it else it.copy(scrollToTurn = null) }
 
     private fun restorePending(snap: app.codeg.android.core.model.LiveSessionSnapshot) {
         _ui.update {
@@ -2111,6 +2209,8 @@ class SessionDetailViewModel @Inject constructor(
                                 ?: it.assistantTurnsBeforeOffset,
                             userTurnsBeforeOffset = detail.userTurnsBeforeOffset
                                 ?: it.userTurnsBeforeOffset,
+                            outlineSupported = detail.userTurnsBeforeOffset != null || it.outlineSupported,
+                            outline = OutlineState.Idle,
                             sessionStats = detail.sessionStats ?: it.sessionStats,
                             summary = detail.summary,
                             pendingUserTurns = emptyList(),
@@ -4691,6 +4791,18 @@ sealed interface BranchSwitchOutcome {
     data object Failed : BranchSwitchOutcome
 }
 
+/** The message navigator's read of the history above the window (official port). */
+sealed interface OutlineState {
+    data object Idle : OutlineState
+    data object Loading : OutlineState
+    data class Ready(val outline: app.codeg.android.core.model.ConversationOutline) : OutlineState
+    data object Failed : OutlineState
+}
+
+/** A pending navigator jump: scroll the transcript to [turnId]. The epoch bumps on
+ *  every request so a repeat jump to the same turn still re-triggers the scroll. */
+data class TurnScroll(val turnId: String, val epoch: Int)
+
 data class SessionDetailUiState(
     val isNew: Boolean,
     val loading: Boolean = false,
@@ -4768,6 +4880,20 @@ data class SessionDetailUiState(
      *  reached the agent. Turn-scoped like the server: cleared when the next user
      *  message lands (or when a turn-end requeue pulls unread pull notes back). */
     val steeredNotes: List<FeedbackNote> = emptyList(),
+    /** 批v203 D7 message navigator: the read of the history above the window. The
+     *  tail window (120 turns) can hold no user message at all in a tool-heavy
+     *  session — the navigator lists those from [OutlineState.Ready] instead. */
+    val outline: OutlineState = OutlineState.Idle,
+    /** The server reports user turns above the window (`user_turns_before_offset`,
+     *  0.41.3+): the navigator can read them. Absent on a legacy server — the
+     *  navigator then stays a loaded-window list, as before. */
+    val outlineSupported: Boolean = false,
+    /** The navigator's jump target while the history is being paged in
+     *  ([revealTurn]); null once it is just an in-window scroll. */
+    val revealingTurnId: String? = null,
+    /** A pending scroll to a turn id (navigator jump), epoch-tagged so a repeat
+     *  jump to the same turn still re-triggers. Consumed by the screen. */
+    val scrollToTurn: TurnScroll? = null,
     /** A composer ⚡ note submit is on the wire ([sendSteerNote]): the note button
      *  shows a spinner and Send/queue are held, so the same text can't go out twice
      *  (as a note AND as a prompt, or twice as a note) while the first is in flight. */
