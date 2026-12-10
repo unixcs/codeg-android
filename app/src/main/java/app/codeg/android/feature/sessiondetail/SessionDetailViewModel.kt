@@ -4751,7 +4751,7 @@ internal fun mergeViewerUserTurn(
     val blocks = pending.blocks.mapNotNull { block ->
         when (block) {
             is UserMessageBlock.Text ->
-                block.text.takeIf { it.isNotBlank() }?.let(::ContentBlock.Text)
+                block.text.takeIf { it.isNotBlank() }?.let { ContentBlock.Text(it) }
             is UserMessageBlock.Image -> ContentBlock.Image(block.image)
             UserMessageBlock.Unknown -> null
         }
