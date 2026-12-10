@@ -64,9 +64,11 @@ class AskCardStateTest {
 
     @Test
     fun `buildAnswer echoes ids with real labels plus trimmed other text`() {
-        val a = single("qa", "A", "B")
+        // "other" text is only appended when OTHER_KEY itself is selected, so qa
+        // must be multi-select to carry a real choice AND an other entry at once.
+        val a = multi("qa", "A", "B")
         val b = multi("qb", "X", "Y")
-        val selections = mapOf("qa" to setOf("B"), "qb" to setOf(OTHER_KEY, "X"))
+        val selections = mapOf("qa" to setOf("B", OTHER_KEY), "qb" to setOf(OTHER_KEY, "X"))
         val otherText = mapOf("qa" to "  龙哥原话  ", "qb" to "")
         val answer = buildAnswer(listOf(a, b), selections, otherText)
         assertEquals(
