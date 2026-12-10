@@ -292,6 +292,11 @@ data class LiveSessionSnapshot(
     val pendingPermission: PendingPermissionSnapshot?,
     val pendingQuestion: PendingQuestionSnapshot?,
     val pendingPlanApproval: PendingPlanApprovalSnapshot?,
+    /** The turn's in-flight user prompt with its content (`pending_user_message`) —
+     *  lets a client attaching mid-turn render the user turn (official cross-client
+     *  viewer parity). [hasPendingUserMessage] keeps only the presence flag for the
+     *  note-channel opener; this carries the message itself. Null on idle snapshots. */
+    val pendingUserMessage: PendingUserMessageSnapshot? = null,
     val availableCommands: List<AvailableCommandInfo> = emptyList(),
     val configOptions: List<SessionConfigOption> = emptyList(),
     /** Native steering channel or the `check_user_feedback` pull tool — either lets
@@ -334,6 +339,8 @@ data class LiveSessionSnapshot(
                     ?.let { PendingQuestionSnapshot.fromWire(it, json) },
                 pendingPlanApproval = obj.objectOrNull("pending_plan_approval")
                     ?.let(PendingPlanApprovalSnapshot::fromWire),
+                pendingUserMessage = obj.objectOrNull("pending_user_message")
+                    ?.let(PendingUserMessageSnapshot::fromWire),
                 availableCommands = decodeList(json, obj["available_commands"], AvailableCommandInfo.serializer()),
                 configOptions = decodeList(json, obj["config_options"], SessionConfigOption.serializer()),
                 nativeSteeringAvailable = (obj["native_steering_available"] as? JsonPrimitive)?.content == "true",
@@ -365,6 +372,25 @@ data class LiveMessageSnapshot(
                     ?: emptyList(),
                 startedAt = obj.stringOrNull("started_at")
                     ?.let { raw -> runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull() },
+            )
+    }
+}
+
+/** The in-flight user prompt a snapshot carries (`pending_user_message`:
+ *  `{message_id, blocks}`). The id matches the turn id the server persists the
+ *  message under once the transcript lands, so a viewer copy synthesized from it
+ *  can be deduped against the transcript by turn id. */
+data class PendingUserMessageSnapshot(
+    val messageId: String,
+    val blocks: List<UserMessageBlock>,
+) {
+    companion object {
+        fun fromWire(obj: JsonObject): PendingUserMessageSnapshot =
+            PendingUserMessageSnapshot(
+                messageId = obj.stringOrNull("message_id").orEmpty(),
+                blocks = obj.arrayOrNull("blocks")
+                    ?.mapNotNull { (it as? JsonObject)?.let(UserMessageBlock::fromWire) }
+                    ?: emptyList(),
             )
     }
 }

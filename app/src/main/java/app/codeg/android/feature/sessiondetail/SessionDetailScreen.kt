@@ -406,8 +406,16 @@ fun SessionDetailScreen(
     // On reattach the live turn (rebuilt from the snapshot) owns the in-flight reply, so
     // hide the partial copy the server persists into `turns` to avoid a doubled reply.
     val hideReattachDup = ui.liveFromReattach && ui.live != null
-    val persistedNodes = remember(ui.turns, ui.pendingUserTurns, ui.agent, hideReattachDup) {
-        TranscriptTimeline.buildPersisted(ui.turns, ui.pendingUserTurns, ui.agent, hideReattachDup)
+    // Cross-client viewer copies of the in-flight user prompt (attach-mid-turn mirror,
+    // official parity): keep only those the transcript hasn't landed yet — the server
+    // persists the prompt under the same turn id, so once the turn-end refetch delivers
+    // the real turn the copy drops out here with no VM-side lifecycle.
+    val viewerPending = remember(ui.viewerPendingUserTurns, ui.turns, ui.pendingUserTurns) {
+        val landedIds = (ui.turns.asSequence() + ui.pendingUserTurns.asSequence()).mapTo(HashSet()) { it.id }
+        ui.viewerPendingUserTurns.filter { it.id !in landedIds }
+    }
+    val persistedNodes = remember(ui.turns, ui.pendingUserTurns, viewerPending, ui.agent, hideReattachDup) {
+        TranscriptTimeline.buildPersisted(ui.turns, ui.pendingUserTurns + viewerPending, ui.agent, hideReattachDup)
     }
     val nodes = remember(persistedNodes, ui.live, ui.agent) {
         TranscriptTimeline.withLive(persistedNodes, ui.live, ui.agent)
@@ -435,8 +443,8 @@ fun SessionDetailScreen(
             null
         }
     }
-    val navEntries = remember(above, ui.turns, ui.pendingUserTurns) {
-        MessageNav.entries(above.orEmpty(), ui.turns + ui.pendingUserTurns)
+    val navEntries = remember(above, ui.turns, ui.pendingUserTurns, viewerPending) {
+        MessageNav.entries(above.orEmpty(), ui.turns + ui.pendingUserTurns + viewerPending)
     }
     // 批v203 (D7, official MessageNavSheet): the entry the sheet marks as being read —
     // the last user message at or above the viewport's top, tracked live while the

@@ -53,6 +53,7 @@ import app.codeg.android.core.model.FolderDetail
 import app.codeg.android.core.model.FolderVisibility
 import app.codeg.android.core.model.GitBranchList
 import app.codeg.android.core.model.MessageTurn
+import app.codeg.android.core.model.PendingUserMessageSnapshot
 import app.codeg.android.core.model.PromptInputBlock
 import app.codeg.android.core.model.SessionConfigKind
 import app.codeg.android.core.model.SessionConfigOption
@@ -60,6 +61,7 @@ import app.codeg.android.core.model.SessionModeState
 import app.codeg.android.core.model.SessionSnapshot
 import app.codeg.android.core.model.SessionStats
 import app.codeg.android.core.model.TurnRole
+import app.codeg.android.core.model.UserMessageBlock
 import app.codeg.android.core.network.ApiError
 import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.EventStream
@@ -1257,6 +1259,17 @@ class SessionDetailViewModel @Inject constructor(
                                     // which is exactly the NEW-session first-turn case —
                                     // without this the button never appears there.
                                     forkSupported = frame.snapshot.forkSupported,
+                                    // Cross-client viewer parity (official): render the
+                                    // snapshot's in-flight user prompt when the transcript
+                                    // hasn't landed the turn yet. Sender-guarded (an own
+                                    // optimistic send already shows it) and deduped by
+                                    // turn id, so the copy vanishes once the real turn
+                                    // arrives with the turn-end refetch.
+                                    viewerPendingUserTurns = mergeViewerUserTurn(
+                                        it.viewerPendingUserTurns,
+                                        frame.snapshot.pendingUserMessage,
+                                        senderInFlight = it.pendingUserTurns.isNotEmpty(),
+                                    ),
                                 )
                             }
                             if (seedOnAttach && !seedLiveFromSnapshot(frame.snapshot)) {
@@ -1572,7 +1585,20 @@ class SessionDetailViewModel @Inject constructor(
                 // first turn latches "no channel" at attach and would stay bolt-less for
                 // the whole turn (fork servers emit no `prompting` event, so the heal
                 // rides here — strictly after initialize wrote the flags).
-                _ui.update { it.copy(steeredNotes = emptyList(), noteTurnOpen = true) }
+                _ui.update { prev ->
+                    prev.copy(
+                        steeredNotes = emptyList(),
+                        noteTurnOpen = true,
+                        // The event carries the prompt content (any client's send, incl.
+                        // another device's): mirror it as a viewer turn like the official
+                        // web client does, sender-guarded and deduped by id.
+                        viewerPendingUserTurns = mergeViewerUserTurn(
+                            prev.viewerPendingUserTurns,
+                            PendingUserMessageSnapshot(event.messageId, event.blocks),
+                            senderInFlight = prev.pendingUserTurns.isNotEmpty(),
+                        ),
+                    )
+                }
                 connectionId?.takeIf { !_ui.value.steeringAvailable }?.let(::syncSteeringChannel)
             }
             else -> Unit // session_started / user_prompt_sent / etc. are informational
@@ -4703,6 +4729,43 @@ class SessionDetailViewModel @Inject constructor(
 }
 
 /**
+ * Pure merge for the cross-client viewer user turn (official parity): synthesize a
+ * [MessageTurn] from the snapshot's `pending_user_message` (or an arriving
+ * `user_message` event) so a client attaching mid-turn still sees the user's prompt
+ * even when the server transcript hasn't landed the turn yet — the fresh-conversation
+ * gap where `get_folder_conversation` briefly returns empty turns. Rules mirror the
+ * official web viewer (conversation-detail-panel): sender-guard ([senderInFlight] —
+ * this client's own optimistic send already shows the message), dedup by turn id (the
+ * server persists the prompt under [PendingUserMessageSnapshot.messageId], so once the
+ * refetch lands the real turn the copy dedups away at composition — no manual
+ * lifecycle), non-blank text kept, images passed through, unknown blocks skipped.
+ */
+internal fun mergeViewerUserTurn(
+    existing: List<MessageTurn>,
+    pending: PendingUserMessageSnapshot?,
+    senderInFlight: Boolean,
+    now: Instant = Instant.now(),
+): List<MessageTurn> {
+    if (pending == null || pending.messageId.isBlank() || senderInFlight) return existing
+    if (existing.any { it.id == pending.messageId }) return existing
+    val blocks = pending.blocks.mapNotNull { block ->
+        when (block) {
+            is UserMessageBlock.Text ->
+                block.text.takeIf { it.isNotBlank() }?.let(::ContentBlock.Text)
+            is UserMessageBlock.Image -> ContentBlock.Image(block.image)
+            UserMessageBlock.Unknown -> null
+        }
+    }
+    if (blocks.isEmpty()) return existing
+    return existing + MessageTurn(
+        id = pending.messageId,
+        role = TurnRole.USER,
+        blocks = blocks,
+        timestamp = now,
+    )
+}
+
+/**
  * Pure builder for the one-tap copy alignment block (see [SessionDetailViewModel.copySessionSummary]).
  * Returns null when there is nothing actionable to copy (no working directory AND no ids).
  * Optional lines (title/CLI id/branch) are dropped when absent; every present line keeps its
@@ -4842,6 +4905,13 @@ data class SessionDetailUiState(
     val live: LiveTurnState? = null,
     /** The live turn was rebuilt from a reattach snapshot (owns the in-flight reply). */
     val liveFromReattach: Boolean = false,
+    /** Viewer copies of the in-flight user prompt, synthesized from the snapshot's
+     *  `pending_user_message` and arriving `user_message` events (official cross-client
+     *  viewer parity): a client attaching mid-turn still sees the user's message even
+     *  when the transcript hasn't landed the turn yet. Composition dedups these against
+     *  the transcript by turn id — once the turn-end refetch lands the real turn, the
+     *  copy disappears without any manual lifecycle. */
+    val viewerPendingUserTurns: List<MessageTurn> = emptyList(),
     val sessionStats: SessionStats? = null,
     /** The agent CLI's own session id (`external_id`), for handoff / reconnects. */
     val externalId: String? = null,

@@ -161,6 +161,35 @@ class AcpEventTest {
     }
 
     @Test
+    fun `snapshot carries the in-flight user message for the viewer`() {
+        val snap = LiveSessionSnapshot.fromWire(
+            obj(
+                """{"connection_id":"c1","status":"prompting",
+                   "pending_user_message":{"message_id":"m1","blocks":[
+                       {"type":"text","text":"帮我写个脚本"},
+                       {"type":"image","data":"aGk=","mime_type":"image/png"}]}}""",
+            ),
+            json,
+        )
+        val pending = snap.pendingUserMessage
+        assertEquals("m1", pending?.messageId)
+        assertEquals(2, pending?.blocks?.size)
+        assertEquals("帮我写个脚本", (pending?.blocks?.get(0) as UserMessageBlock.Text).text)
+        assertEquals("image/png", (pending?.blocks?.get(1) as UserMessageBlock.Image).image.mimeType)
+        // Absent key ⇒ null (an idle snapshot must not synthesize a viewer turn).
+        assertEquals(null, LiveSessionSnapshot.fromWire(obj("""{"connection_id":"c1"}"""), json).pendingUserMessage)
+    }
+
+    @Test
+    fun `user message event carries the prompt blocks`() {
+        val e = event(
+            """{"type":"user_message","message_id":"m2","blocks":[{"type":"text","text":"继续"}]}""",
+        ) as AcpEvent.UserMessage
+        assertEquals("m2", e.messageId)
+        assertEquals(listOf(UserMessageBlock.Text("继续")), e.blocks)
+    }
+
+    @Test
     fun `snapshot carries steering capability flags`() {
         val snap = LiveSessionSnapshot.fromWire(
             obj("""{"connection_id":"c1",
