@@ -7,18 +7,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -28,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +43,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -46,13 +54,17 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.model.QuestionAnswer
 import app.codeg.android.core.model.QuestionAnswerItem
 import app.codeg.android.core.model.QuestionSpec
 
-private const val OTHER_KEY = "__codeg_other__"
+// The "other" marker label. ⚠️ The leading \x01 is part of the wire value the
+// server expects — do not "fix" it away.
+internal const val OTHER_KEY = "__codeg_other__"
 
 /** A multiple-choice / free-text question card. Port of iOS `AskQuestionCard`. */
 @Composable
@@ -75,13 +87,11 @@ fun AskQuestionCard(
     // re-expands — same outcome as the web card's error-path setCollapsed(false).
     var collapsed by remember(questions) { mutableStateOf(false) }
 
-    fun answered(q: QuestionSpec): Boolean {
-        val sel = selections[q.id].orEmpty()
-        val hasReal = sel.any { it != OTHER_KEY }
-        val hasOther = sel.contains(OTHER_KEY) && otherText[q.id]?.isNotBlank() == true
-        return hasReal || hasOther
-    }
-    val canSubmit = questions.all { answered(it) } && !submitting
+    // Fullscreen expand (fengx.63): swap the whole card into a fullscreen dialog over
+    // the SAME selection state — see AskFullscreenDialog. `remember(questions)` is the
+    // same swap guard as `collapsed`: a replacement set renders fresh and expanded.
+    var fullscreen by remember(questions) { mutableStateOf(false) }
+    val canSubmit = questions.all { isAnswered(it, selections, otherText) } && !submitting
 
     Column(
         modifier
@@ -99,6 +109,22 @@ fun AskQuestionCard(
                 if (!collapsed) {
                     Text(stringResource(R.string.ask_needs_input_subtitle), fontSize = 12.sp, color = colors.textSecondary)
                 }
+            }
+            // Fullscreen expand (fengx.63, artifacts-card parity): the bounded strip
+            // (35% of the screen once artifacts show) plus the body's own 360dp scroll
+            // cap make a long option set unreachable at the bottom — this opens a
+            // fullscreen dialog over the same selection state. Offered collapsed or
+            // not: from the shrunk card it's the direct way to see everything.
+            IconButton(
+                onClick = { fullscreen = true },
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.OpenInFull,
+                    contentDescription = stringResource(R.string.ask_fullscreen),
+                    tint = colors.textTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
             }
             // Collapse/expand chevron (web parity): expanded shows the down arrow
             // (tap to collapse), collapsed shows the up arrow (tap to expand).
@@ -126,14 +152,7 @@ fun AskQuestionCard(
                         showHeader = questions.size > 1,
                         selected = selections[q.id].orEmpty(),
                         otherText = otherText[q.id].orEmpty(),
-                        onToggle = { label ->
-                            val cur = selections[q.id].orEmpty()
-                            selections[q.id] = if (q.multiSelect) {
-                                if (label in cur) cur - label else cur + label
-                            } else {
-                                if (label in cur) emptySet() else setOf(label)
-                            }
-                        },
+                        onToggle = { label -> toggleSelection(q, selections, label) },
                         onOtherText = { otherText[q.id] = it },
                     )
                 }
@@ -165,6 +184,25 @@ fun AskQuestionCard(
                 }
             }
         }
+    }
+
+    if (fullscreen) {
+        AskFullscreenDialog(
+            questions = questions,
+            selections = selections,
+            otherText = otherText,
+            submitting = submitting,
+            onAnswer = {
+                fullscreen = false
+                submitting = true
+                onSubmit(buildAnswer(questions, selections, otherText))
+            },
+            onSkip = {
+                fullscreen = false
+                onSkip()
+            },
+            onDismiss = { fullscreen = false },
+        )
     }
 }
 
@@ -270,7 +308,7 @@ private fun OptionRow(label: String, description: String, checked: Boolean, mult
     }
 }
 
-private fun buildAnswer(
+internal fun buildAnswer(
     questions: List<QuestionSpec>,
     selections: Map<String, Set<String>>,
     otherText: Map<String, String>,
@@ -282,4 +320,139 @@ private fun buildAnswer(
         QuestionAnswerItem(questionId = q.id, labels = labels)
     }
     return QuestionAnswer(answers = items, declined = false)
+}
+
+/** A question counts as answered once it has a real choice, or a non-blank "other" text. */
+internal fun isAnswered(
+    q: QuestionSpec,
+    selections: Map<String, Set<String>>,
+    otherText: Map<String, String>,
+): Boolean {
+    val sel = selections[q.id].orEmpty()
+    val hasReal = sel.any { it != OTHER_KEY }
+    val hasOther = sel.contains(OTHER_KEY) && otherText[q.id]?.isNotBlank() == true
+    return hasReal || hasOther
+}
+
+/** Flip [label] within [q]'s selection (single-select holds at most one). */
+internal fun toggleSelection(q: QuestionSpec, selections: MutableMap<String, Set<String>>, label: String) {
+    val cur = selections[q.id].orEmpty()
+    selections[q.id] = if (q.multiSelect) {
+        if (label in cur) cur - label else cur + label
+    } else {
+        if (label in cur) emptySet() else setOf(label)
+    }
+}
+
+/**
+ * 全屏查看并作答（fengx.63，主人 2026-12-10 反馈；PlanFullscreenDialog 范式）：
+ * 交互条有产物卡时只剩 35% 屏高，卡体内又有 360dp 滚动帽，双层嵌套滚动让长
+ * 选项集的底部够不着——右上角 ⤢ 把整张卡搬进全屏 Dialog，所有问题与选项一眼
+ * 可见。与紧凑卡共用同一份 selections/otherText（两边实时同步）；提交/跳过
+ * 仍走原卡回调，提交即收起全屏，转圈交给原卡按钮。
+ */
+@Composable
+private fun AskFullscreenDialog(
+    questions: List<QuestionSpec>,
+    selections: SnapshotStateMap<String, Set<String>>,
+    otherText: SnapshotStateMap<String, String>,
+    submitting: Boolean,
+    onAnswer: () -> Unit,
+    onSkip: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = CodegTheme.colors
+    val canSubmit = questions.all { isAnswered(it, selections, otherText) } && !submitting
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = colors.bg) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Rounded.CloseFullscreen,
+                            contentDescription = stringResource(R.string.interactive_collapse_fullscreen),
+                            tint = colors.textSecondary,
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.ask_needs_input_title),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                        )
+                        Text(
+                            stringResource(R.string.ask_needs_input_subtitle),
+                            fontSize = 12.sp,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    for (q in questions) {
+                        QuestionBlock(
+                            question = q,
+                            showHeader = questions.size > 1,
+                            selected = selections[q.id].orEmpty(),
+                            otherText = otherText[q.id].orEmpty(),
+                            onToggle = { label -> toggleSelection(q, selections, label) },
+                            onOtherText = { otherText[q.id] = it },
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    TextButton(onClick = onSkip, enabled = !submitting) {
+                        Text(stringResource(R.string.ask_skip), color = colors.textSecondary)
+                    }
+                    Box(Modifier.weight(1f))
+                    Button(
+                        onClick = onAnswer,
+                        enabled = canSubmit,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.onAccent,
+                            disabledContainerColor = colors.accent.copy(alpha = 0.4f),
+                            disabledContentColor = colors.onAccent.copy(alpha = 0.8f),
+                        ),
+                    ) {
+                        if (submitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
+                        } else {
+                            Text(stringResource(R.string.ask_submit), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
