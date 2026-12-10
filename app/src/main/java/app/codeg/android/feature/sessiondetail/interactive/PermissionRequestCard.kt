@@ -365,6 +365,7 @@ private fun OptionPill(option: PermissionOption, submitting: Boolean, enabled: B
  * 提交即收起全屏，转圈交回紧凑卡的按钮。仅非计划类授权卡走这里（计划类沿用
  * 屏上的 markdown 全屏查看弹窗）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PermissionFullscreenDialog(
     parsed: ParsedPermission,
