@@ -98,7 +98,7 @@ class OtaNotifier @Inject constructor(
             text,
         )
             .setOngoing(true)
-            .setProgress(100, if (total != null && total > 0) ((written * 100) / total).toInt() else 0)
+            .setProgress(100, if (total != null && total > 0) ((written * 100) / total).toInt().coerceIn(0, 100) else 0, false)
             .setAutoCancel(false)
             .build()
         runCatching { getSystemService().notify(PROGRESS_ID, notification) }

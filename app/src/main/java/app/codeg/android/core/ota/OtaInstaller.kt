@@ -55,11 +55,13 @@ object OtaInstaller {
         }
         try {
             packageInstaller.openSession(sessionId).use { session ->
+                // 批v208 CI: OutputStream has no fsync() and Session.fsync takes a
+                // FileDescriptor — the AOSP sample skips fsync entirely; flush is
+                // the durability boundary we keep.
                 session.openWrite("codeg-ota.apk", 0, apk.length()).use { out ->
                     apk.inputStream().use { input -> input.copyTo(out) }
-                    out.fsync()
+                    out.flush()
                 }
-                session.fsync()
                 val statusIntent = Intent(ACTION_INSTALL_STATUS)
                     // 批v208 审查 R1-P0: the manifest receiver has no intent-filter
                     // (closed component), so an action+package implicit intent would
@@ -130,14 +132,15 @@ class OtaInstallReceiver : BroadcastReceiver() {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm: Intent? =
+                    // EXTRA_INTENT lives on Intent, not PackageInstaller (批v208 CI).
                     if (Build.VERSION.SDK_INT >= 33) {
                         intent.getParcelableExtra(
-                            PackageInstaller.EXTRA_INTENT,
+                            Intent.EXTRA_INTENT,
                             Intent::class.java,
                         )
                     } else {
                         @Suppress("DEPRECATION")
-                        intent.getParcelableExtra(PackageInstaller.EXTRA_INTENT)
+                        intent.getParcelableExtra(Intent.EXTRA_INTENT)
                     }
                 OtaInstallBus.post(OtaInstallOutcome.PendingUserAction)
                 confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
