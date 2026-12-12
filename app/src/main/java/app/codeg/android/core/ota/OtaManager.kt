@@ -120,8 +120,10 @@ class OtaManager @Inject constructor(
             if (it != apk && it.lastModified() < cutoff) it.deleteRecursively()
         }
         try {
-            val reported = onProgress.andNotify(release)
-            client.download(release.apkUrl, apk) { written, total -> reported(written, total) }
+            client.download(release.apkUrl, apk) { written, total ->
+                onProgress(written, total)
+                notifier.postProgress(release.tag.removePrefix("v"), written, total)
+            }
             val expected = release.sha256Url?.let { client.fetchSha256(it) }
             // 批v208 审查 R1-P1: fail-closed. A release without a .sha256 asset is
             // not verifiable, and "probably fine" bytes must never reach the
@@ -151,10 +153,4 @@ class OtaManager @Inject constructor(
     fun installViaSystem(apk: File) {
         runCatching { OtaInstaller.installViaSystemIntent(context, apk) }
     }
-
-    private fun ((Long, Long?) -> Unit).andNotify(release: OtaRelease): (Long, Long?) =
-        { written, total ->
-            this(written, total)
-            notifier.postProgress(release.tag.removePrefix("v"), written, total)
-        }
 }
