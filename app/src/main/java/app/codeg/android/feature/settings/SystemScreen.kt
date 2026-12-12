@@ -14,10 +14,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,8 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
 
+    LaunchedEffect(Unit) { viewModel.refreshOtaBaseline() }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         // Proxy.
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -49,6 +53,48 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                 CodegTextField(ui.proxyUrl, viewModel::onProxyUrl, label = stringResource(R.string.system_proxy_url), placeholder = "http://host:port", mono = true)
             }
             PillButton(stringResource(R.string.common_save), loading = ui.savingProxy, onClick = viewModel::saveProxy)
+        }
+        // 批v208: APK OTA self-update (GitHub Releases; distinct from the server
+        // update below — that checks the fork server's version).
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.system_app_update), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textSecondary)
+            PillButton(stringResource(R.string.system_check_for_updates), loading = ui.otaChecking, onClick = viewModel::checkOtaUpdate)
+            ui.otaResult?.let { r ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgElevated.copy(alpha = 0.5f)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.ota_version_current, r.currentVersion, r.currentVersionCode), fontSize = 13.sp, color = colors.textSecondary)
+                    val release = r.available
+                    if (release != null) {
+                        Text(stringResource(R.string.system_update_available, release.tag.removePrefix("v")), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                        if (release.notes.isNotBlank()) Text(release.notes, fontSize = 12.sp, color = colors.textTertiary)
+                        when (ui.otaStage) {
+                            OtaStage.Downloading -> {
+                                val total = ui.otaTotal
+                                if (total != null && total > 0) {
+                                    val percent = ((ui.otaProgress * 100) / total).toInt().coerceIn(0, 100)
+                                    Text(stringResource(R.string.ota_notif_progress_with_total, ui.otaProgress / (1024 * 1024), total / (1024 * 1024)) + " · $percent%", fontSize = 12.sp, color = colors.textSecondary)
+                                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth(), color = colors.accent)
+                                } else {
+                                    Text(stringResource(R.string.ota_notif_progress, ui.otaProgress / (1024 * 1024)), fontSize = 12.sp, color = colors.textSecondary)
+                                }
+                            }
+                            OtaStage.Verifying -> Text(stringResource(R.string.ota_verifying), fontSize = 12.sp, color = colors.textSecondary)
+                            OtaStage.Idle -> if (ui.otaSubmitting) {
+                                Text(stringResource(R.string.ota_submitted), fontSize = 12.sp, color = colors.accent)
+                            } else {
+                                PillButton(
+                                    label = stringResource(if (ui.otaCanInstall) R.string.ota_download_install else R.string.ota_grant_install),
+                                    loading = false,
+                                    onClick = viewModel::downloadAndInstall,
+                                )
+                                if (!ui.otaCanInstall) Text(stringResource(R.string.ota_grant_needed), fontSize = 12.sp, color = colors.textTertiary)
+                            }
+                        }
+                    } else {
+                        Text(stringResource(R.string.system_up_to_date), fontSize = 13.sp, color = colors.textTertiary)
+                    }
+                }
+            }
+            ui.otaError?.let { Text(it, fontSize = 13.sp, color = colors.danger) }
         }
         // Update check.
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

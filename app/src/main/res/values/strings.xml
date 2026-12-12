@@ -459,6 +459,26 @@
     <string name="system_update_available">Update available: %1$s</string>
     <string name="system_up_to_date">You\'re up to date.</string>
 
+    <!-- ===== Settings · App update (批v208 OTA) ===== -->
+    <string name="system_app_update">App Update</string>
+    <string name="ota_version_current">Current: %1$s (versionCode %2$d)</string>
+    <string name="ota_download_install">Download &amp; install</string>
+    <string name="ota_grant_install">Allow installs</string>
+    <string name="ota_grant_needed">Needs the install-unknown-apps grant first.</string>
+    <string name="ota_submitted">Install submitted — confirm it in the system dialog.</string>
+    <string name="ota_verifying">Verifying checksum…</string>
+    <string name="notif_channel_app_updates">App updates</string>
+    <string name="notif_channel_app_updates_desc">New releases of this app</string>
+    <string name="ota_notif_available_title">Codeg update available</string>
+    <string name="ota_notif_available_text">New version %1$s — tap to install</string>
+    <string name="ota_notif_progress_title">Downloading update %1$s</string>
+    <string name="ota_notif_progress">%1$d MB downloaded</string>
+    <string name="ota_notif_progress_with_total">%1$d of %2$d MB downloaded</string>
+    <string name="ota_notif_installed_title">Update installed</string>
+    <string name="ota_notif_installed_text">The new version is ready — relaunch to use it.</string>
+    <string name="ota_notif_failed_title">Update failed</string>
+    <string name="ota_notif_failed_text">The install didn\'t complete. Try again from Settings.</string>
+
     <!-- ===== Settings · Model Providers ===== -->
     <string name="providers_empty_title">No providers</string>
     <string name="providers_empty_subtitle">Add a custom OpenAI-compatible endpoint.</string>

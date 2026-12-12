@@ -17,4 +17,9 @@
     <cache-path
         name="pdf_preview"
         path="pdf_preview/" />
+    <!-- 批v208: OTA self-update APK staging (PackageInstaller reads it directly;
+       the system-installer fallback shares it via FileProvider). -->
+    <cache-path
+        name="ota"
+        path="ota/" />
 </paths>

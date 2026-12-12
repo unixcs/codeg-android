@@ -14,6 +14,10 @@ import app.codeg.android.core.notify.KeepAliveService
 import app.codeg.android.core.notify.InteractiveNotifier
 import app.codeg.android.core.notify.TaskResultNotifier
 import app.codeg.android.core.notify.TaskResultWatcher
+import app.codeg.android.core.ota.OtaInstallBus
+import app.codeg.android.core.ota.OtaInstallOutcome
+import app.codeg.android.core.ota.OtaManager
+import app.codeg.android.core.ota.OtaNotifier
 import app.codeg.android.di.ApplicationScope
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +87,14 @@ class CodegApplication : Application() {
     @Inject
     lateinit var appSettingsStore: AppSettingsStore
 
+    // 批v208 OTA: cold-start update check + the install-session result
+    // notifications. Same activation-injection rule as the notifiers above.
+    @Inject
+    lateinit var otaManager: OtaManager
+
+    @Inject
+    lateinit var otaNotifier: OtaNotifier
+
     @Inject
     @ApplicationScope
     lateinit var appScope: CoroutineScope
@@ -127,6 +139,21 @@ class CodegApplication : Application() {
                         // until the next foreground toggle.
                     }
                 }
+        }
+        // 批v208: delayed OTA check (off the critical startup path; silent on
+        // failure — retry next launch) and install-outcome notifications.
+        appScope.launch {
+            kotlinx.coroutines.delay(6_000)
+            otaManager.startupCheckAndNotify()
+        }
+        appScope.launch {
+            OtaInstallBus.events.collect { outcome ->
+                when (outcome) {
+                    is OtaInstallOutcome.PendingUserAction -> Unit
+                    OtaInstallOutcome.Success -> otaNotifier.postInstallResult(true, null)
+                    is OtaInstallOutcome.Failure -> otaNotifier.postInstallResult(false, outcome.message)
+                }
+            }
         }
     }
 }

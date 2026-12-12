@@ -22,6 +22,12 @@
       request is handled inside zxing-android-embedded's CaptureManager; the
       feature stays optional so camera-less devices still install. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 批v208 OTA self-update: install the downloaded release APK via a
+      PackageInstaller session. Android hard-limit: the system confirmation
+      dialog still shows every time — this grant only lets the session commit
+      at all ("安装未知应用" per-source toggle). Not a Play policy concern:
+      the app is sideload-only. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
@@ -82,6 +88,13 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- 批v208: OTA install-session status callbacks (pending user action /
+          success / failure). Package-only intent + not exported = only this
+          app's PackageInstaller session can address it. -->
+        <receiver
+            android:name=".core.ota.OtaInstallReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

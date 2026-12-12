@@ -459,6 +459,26 @@
     <string name="system_update_available">有可用更新：%1$s</string>
     <string name="system_up_to_date">已是最新版本。</string>
 
+    <!-- ===== 设置 · 应用更新（批v208 OTA）===== -->
+    <string name="system_app_update">应用更新</string>
+    <string name="ota_version_current">当前：%1$s（versionCode %2$d）</string>
+    <string name="ota_download_install">下载并安装</string>
+    <string name="ota_grant_install">去授权安装</string>
+    <string name="ota_grant_needed">需要先允许本应用安装未知应用。</string>
+    <string name="ota_submitted">已提交安装，请在系统弹窗中确认。</string>
+    <string name="ota_verifying">正在校验文件…</string>
+    <string name="notif_channel_app_updates">应用更新</string>
+    <string name="notif_channel_app_updates_desc">本应用的新版本发布</string>
+    <string name="ota_notif_available_title">Codeg 有新版本</string>
+    <string name="ota_notif_available_text">新版本 %1$s，点按安装</string>
+    <string name="ota_notif_progress_title">正在下载更新 %1$s</string>
+    <string name="ota_notif_progress">已下载 %1$d MB</string>
+    <string name="ota_notif_progress_with_total">已下载 %1$d / %2$d MB</string>
+    <string name="ota_notif_installed_title">更新已安装</string>
+    <string name="ota_notif_installed_text">新版本就绪，重新打开应用即可使用。</string>
+    <string name="ota_notif_failed_title">更新失败</string>
+    <string name="ota_notif_failed_text">安装未能完成，请到设置里重试。</string>
+
     <!-- ===== Settings · Model Providers ===== -->
     <string name="providers_empty_title">暂无服务商</string>
     <string name="providers_empty_subtitle">添加自定义的 OpenAI 兼容端点。</string>

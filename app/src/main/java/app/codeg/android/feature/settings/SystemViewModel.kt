@@ -6,7 +6,12 @@ import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.model.AppUpdateCheckResult
 import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.displayMessage
+import app.codeg.android.core.ota.OtaException
+import app.codeg.android.core.ota.OtaInstallBus
+import app.codeg.android.core.ota.OtaInstallOutcome
+import app.codeg.android.core.ota.OtaManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,10 +20,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-/** System settings: HTTP proxy + server update check. */
+/**
+ * System settings: HTTP proxy + server update check (the FORK SERVER's
+ * version) + 批v208 app OTA (the APK's own version via GitHub Releases).
+ */
 @HiltViewModel
 class SystemViewModel @Inject constructor(
     private val repository: ServerRepository,
+    private val otaManager: OtaManager,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(SystemUiState())
@@ -26,7 +35,32 @@ class SystemViewModel @Inject constructor(
 
     private var client: CodegClient? = null
 
-    init { load() }
+    init {
+        load()
+        // Install-session outcomes ride the process-wide bus (the receiver
+        // can't inject); only the newest System screen consumes them.
+        viewModelScope.launch {
+            OtaInstallBus.events.collect { outcome ->
+                when (outcome) {
+                    is OtaInstallOutcome.PendingUserAction -> _ui.update {
+                        it.copy(otaSubmitting = false, otaSubmitted = true)
+                    }
+
+                    OtaInstallOutcome.Success -> _ui.update {
+                        it.copy(otaStage = OtaStage.Idle, otaSubmitting = false, otaSubmitted = true)
+                    }
+
+                    is OtaInstallOutcome.Failure -> _ui.update {
+                        it.copy(
+                            otaStage = OtaStage.Idle,
+                            otaSubmitting = false,
+                            otaError = outcome.message ?: "install failed",
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     fun load() {
         _ui.update { it.copy(loading = true, error = null) }
@@ -71,6 +105,57 @@ class SystemViewModel @Inject constructor(
             }
         }
     }
+
+    // ── 批v208: APK OTA ────────────────────────────────────────────────────
+
+    /** One-off snapshot for the section header (version + grant state). */
+    fun refreshOtaBaseline() {
+        _ui.update {
+            it.copy(otaCanInstall = otaManager.canInstall)
+        }
+    }
+
+    fun checkOtaUpdate() {
+        _ui.update { it.copy(otaChecking = true, otaError = null, otaResult = null) }
+        viewModelScope.launch {
+            try {
+                val result = otaManager.checkForUpdate()
+                _ui.update { it.copy(otaChecking = false, otaResult = result) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(otaChecking = false, otaError = e.displayMessage()) }
+            }
+        }
+    }
+
+    /** Download → sha256 verify → PackageInstaller commit. */
+    fun downloadAndInstall() {
+        val release = _ui.value.otaResult?.available ?: return
+        if (!otaManager.canInstall) {
+            otaManager.openUnknownSourceSettings()
+            return
+        }
+        _ui.update { it.copy(otaStage = OtaStage.Downloading, otaProgress = 0, otaTotal = null, otaError = null, otaSubmitted = false) }
+        viewModelScope.launch {
+            try {
+                val apk = otaManager.downloadUpdate(release) { written, total ->
+                    _ui.update { it.copy(otaProgress = written, otaTotal = total) }
+                }
+                _ui.update { it.copy(otaStage = OtaStage.Verifying) }
+                otaManager.install(apk)
+                _ui.update { it.copy(otaStage = OtaStage.Idle, otaSubmitting = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OtaException) {
+                _ui.update { it.copy(otaStage = OtaStage.Idle, otaError = e.message ?: "OTA failed") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(otaStage = OtaStage.Idle, otaError = e.displayMessage()) }
+            }
+        }
+    }
+
+    fun clearOtaError() = _ui.update { it.copy(otaError = null) }
 }
 
 data class SystemUiState(
@@ -81,4 +166,17 @@ data class SystemUiState(
     val checking: Boolean = false,
     val updateResult: AppUpdateCheckResult? = null,
     val error: String? = null,
+    // 批v208 OTA.
+    val otaChecking: Boolean = false,
+    val otaResult: OtaManager.OtaCheckResult? = null,
+    val otaStage: OtaStage = OtaStage.Idle,
+    val otaProgress: Long = 0,
+    val otaTotal: Long? = null,
+    val otaSubmitting: Boolean = false,
+    val otaSubmitted: Boolean = false,
+    val otaCanInstall: Boolean = true,
+    val otaError: String? = null,
 )
+
+/** OTA pipeline stage between "found update" and "system dialog is up". */
+enum class OtaStage { Idle, Downloading, Verifying }

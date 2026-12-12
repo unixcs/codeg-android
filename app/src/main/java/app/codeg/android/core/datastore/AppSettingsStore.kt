@@ -98,6 +98,11 @@ data class AppSettings(
     /** 批v195: the doc preview's last-used share format — "text"/"file"; null
      *  = first use, the smart default applies (long doc → file). */
     val docShareMode: String? = null,
+    /** 批v208: tag of the last OTA update the app POSTED a notification for.
+     *  Device-local by design (NOT in the SyncPref list) — knowing that phone A
+     *  already saw fengx.66 says nothing about phone B. Startup check only
+     *  re-announces when the tag differs. */
+    val otaLastNotifiedTag: String = "",
     /** 批v160 W5: the Tasks tab's horizontal-swipe semantics — "segments" =
      *  step between the board's four kanban columns (default), "devices" =
      *  the cross-device sequence (the pre-v160 behavior). */
@@ -326,6 +331,7 @@ class AppSettingsStore @Inject constructor(
             keepAliveEnabled = prefs[KEEP_ALIVE_ENABLED] ?: true,
             shareAssistantMessages = prefs[SHARE_ASSISTANT_MESSAGES] ?: true,
             docShareMode = prefs[DOC_SHARE_MODE]?.takeIf { it in DOC_SHARE_MODES },
+            otaLastNotifiedTag = prefs[OTA_LAST_NOTIFIED_TAG] ?: "",
             taskSwipeMode = prefs[TASK_SWIPE_MODE]?.takeIf { it in TASK_SWIPE_MODES }
                 ?: AppSettings.DEFAULT_TASK_SWIPE_MODE,
             taskBoardLayout = prefs[TASK_BOARD_LAYOUT]?.takeIf { it in TASK_BOARD_LAYOUTS }
@@ -667,6 +673,11 @@ class AppSettingsStore @Inject constructor(
         dataStore.edit { it[SHARE_ASSISTANT_MESSAGES] = enabled }
     }
 
+    /** 批v208: remember which OTA release already announced (device-local). */
+    suspend fun setOtaLastNotifiedTag(tag: String) {
+        dataStore.edit { it[OTA_LAST_NOTIFIED_TAG] = tag }
+    }
+
     /** 批v160 W5: persist the Tasks tab's swipe semantics; unknown values coerce back. */
     suspend fun setTaskSwipeMode(mode: String) {
         dataStore.edit { it[TASK_SWIPE_MODE] = mode.takeIf { m -> m in TASK_SWIPE_MODES } ?: AppSettings.DEFAULT_TASK_SWIPE_MODE }
@@ -972,6 +983,7 @@ class AppSettingsStore @Inject constructor(
         val NOTIFY_TURN_ENABLED = booleanPreferencesKey("notify_turn_enabled")
         val NOTIFY_DEVICE_EVENTS_ENABLED = booleanPreferencesKey("notify_device_events")
         val KEEP_ALIVE_ENABLED = booleanPreferencesKey("keep_alive_enabled")
+        val OTA_LAST_NOTIFIED_TAG = stringPreferencesKey("ota_last_notified_tag")
         val SHARE_ASSISTANT_MESSAGES = booleanPreferencesKey("share_assistant_messages")
         val DOC_SHARE_MODE = stringPreferencesKey("doc_share_mode")
         val TASK_SWIPE_MODE = stringPreferencesKey("task_swipe_mode")
