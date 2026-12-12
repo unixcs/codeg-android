@@ -6,6 +6,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentLength
@@ -128,9 +129,5 @@ class OtaClient @Inject constructor(
         const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/unixcs/codeg-android/releases/latest"
         const val USER_AGENT = "codeg-android-ota"
-
-        fun sha256Hex(bytes: ByteArray): String =
-            MessageDigest.getInstance("SHA-256").digest(bytes)
-                .joinToString("") { "%02x".format(it) }
     }
 }

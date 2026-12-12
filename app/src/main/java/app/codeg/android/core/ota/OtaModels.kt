@@ -90,6 +90,12 @@ object OtaModels {
     fun parseSha256(body: String): String? =
         body.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()
             ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+
+    /** 批v208 审查 R1-P2: digest lives here (pure JVM) so the unit test doesn't
+     *  need to touch the Context-bound OtaClient. */
+    fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
 }
 
 /** Typed OTA failures (surfaced on the System screen as [message]). */

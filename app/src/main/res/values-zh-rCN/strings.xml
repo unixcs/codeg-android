@@ -461,6 +461,8 @@
 
     <!-- ===== 设置 · 应用更新（批v208 OTA）===== -->
     <string name="system_app_update">应用更新</string>
+    <string name="ota_check_now">检查应用更新</string>
+    <string name="ota_fallback_install">改用系统安装器安装</string>
     <string name="ota_version_current">当前：%1$s（versionCode %2$d）</string>
     <string name="ota_download_install">下载并安装</string>
     <string name="ota_grant_install">去授权安装</string>

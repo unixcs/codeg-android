@@ -2,6 +2,8 @@ package app.codeg.android.core.ota
 
 import android.content.Context
 import android.content.Intent
+import app.codeg.android.BuildConfig
+import app.codeg.android.core.datastore.AppSettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +32,7 @@ class OtaManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val client: OtaClient,
     private val notifier: OtaNotifier,
-    private val appSettingsStore: app.codeg.android.core.datastore.AppSettingsStore,
+    private val appSettingsStore: AppSettingsStore,
 ) {
 
     /** Result of one explicit check (System screen). */
@@ -59,8 +61,10 @@ class OtaManager @Inject constructor(
         return if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
     }
 
+    /** 批v208 审查 R2-P2: BuildConfig.FLAVOR instead of packageName sniffing —
+     *  a debug build of the legacy flavor would otherwise pick modern assets. */
     private val isLegacyFlavor: Boolean
-        get() = context.packageName.endsWith(".legacy")
+        get() = BuildConfig.FLAVOR == "legacy"
 
     suspend fun checkForUpdate(): OtaCheckResult {
         val release = client.fetchLatestRelease()
@@ -119,7 +123,11 @@ class OtaManager @Inject constructor(
             val reported = onProgress.andNotify(release)
             client.download(release.apkUrl, apk) { written, total -> reported(written, total) }
             val expected = release.sha256Url?.let { client.fetchSha256(it) }
-            if (expected != null) client.verifySha256(apk, expected)
+            // 批v208 审查 R1-P1: fail-closed. A release without a .sha256 asset is
+            // not verifiable, and "probably fine" bytes must never reach the
+            // installer (GitHub edge caches have served stale assets before).
+            if (expected == null) throw OtaException("no sha256 asset for release")
+            client.verifySha256(apk, expected)
             notifier.clearProgress()
             apk
         } catch (e: CancellationException) {
@@ -133,13 +141,15 @@ class OtaManager @Inject constructor(
         }
     }
 
-    /** Commit the install session for a verified [apk]. */
-    fun install(apk: File) {
+    /** Commit the install session for a verified [apk]. Session writes are
+     *  blocking I/O (tens of MB) — kept off the main dispatcher (审查 R1-P1). */
+    suspend fun install(apk: File) = withContext(Dispatchers.IO) {
         OtaInstaller.installApk(context, apk)
     }
 
+    /** MIUI fallback: hand the APK to the ROM's own installer. */
     fun installViaSystem(apk: File) {
-        OtaInstaller.installViaSystemIntent(context, apk)
+        runCatching { OtaInstaller.installViaSystemIntent(context, apk) }
     }
 
     private fun ((Long, Long?) -> Unit).andNotify(release: OtaRelease): (Long, Long?) =

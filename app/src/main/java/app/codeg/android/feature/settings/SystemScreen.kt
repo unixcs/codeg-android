@@ -1,6 +1,7 @@
 package app.codeg.android.feature.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.component.CodegTextField
@@ -40,6 +43,9 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
     val colors = CodegTheme.colors
 
     LaunchedEffect(Unit) { viewModel.refreshOtaBaseline() }
+    // 批v208 审查 R2-P2: returning from the install-grant Settings screen may
+    // not recreate the Activity — re-read the grant on every resume.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshOtaBaseline() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         // Proxy.
@@ -58,7 +64,7 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
         // update below — that checks the fork server's version).
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.system_app_update), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textSecondary)
-            PillButton(stringResource(R.string.system_check_for_updates), loading = ui.otaChecking, onClick = viewModel::checkOtaUpdate)
+            PillButton(stringResource(R.string.ota_check_now), loading = ui.otaChecking, onClick = viewModel::checkOtaUpdate)
             ui.otaResult?.let { r ->
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgElevated.copy(alpha = 0.5f)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.ota_version_current, r.currentVersion, r.currentVersionCode), fontSize = 13.sp, color = colors.textSecondary)
@@ -78,7 +84,9 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                                 }
                             }
                             OtaStage.Verifying -> Text(stringResource(R.string.ota_verifying), fontSize = 12.sp, color = colors.textSecondary)
-                            OtaStage.Idle -> if (ui.otaSubmitting) {
+                            OtaStage.Idle -> if (ui.otaSubmitting || ui.otaSubmitted) {
+                                // 批v208 审查 R1-P1: locked from commit until the
+                                // system dialog resolves — no double sessions.
                                 Text(stringResource(R.string.ota_submitted), fontSize = 12.sp, color = colors.accent)
                             } else {
                                 PillButton(
@@ -94,7 +102,13 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                     }
                 }
             }
-            ui.otaError?.let { Text(it, fontSize = 13.sp, color = colors.danger) }
+            ui.otaError?.let { err ->
+                Text(err, fontSize = 13.sp, color = colors.danger, modifier = Modifier.clickable(onClick = viewModel::clearOtaError))
+                // 批v208 审查 R2-P2: MIUI 回退逃生门 — verified APK 还在缓存里。
+                if (ui.otaApk != null) {
+                    PillButton(stringResource(R.string.ota_fallback_install), loading = false, onClick = viewModel::installViaSystem)
+                }
+            }
         }
         // Update check.
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

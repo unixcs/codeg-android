@@ -26,7 +26,7 @@ class OtaNotifier @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
 
-    private val resultId = AtomicInteger(47_000)
+    private val resultId = AtomicInteger(47_100)
 
     fun ensureChannel() {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -64,7 +64,11 @@ class OtaNotifier @Inject constructor(
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
-    /** "Update available" — fresh id every post so MIUI re-banners. */
+    /** "Update available" — fresh id every post so MIUI re-banners; the
+     *  previous announcement is cancelled first so the shade doesn't pile up
+     *  one row per release (批v208 审查 R2-P2). */
+    private var lastAvailableId = 0
+
     fun postUpdateAvailable(version: String, notes: String) {
         ensureChannel()
         val localized = LocaleManager.wrapReadOnly(context)
@@ -73,7 +77,10 @@ class OtaNotifier @Inject constructor(
         val builder = builder(title, text)
         if (notes.isNotBlank()) builder.setStyle(NotificationCompat.BigTextStyle().bigText(notes))
         runCatching {
-            getSystemService().notify(resultId.incrementAndGet(), builder.build())
+            val id = resultId.incrementAndGet()
+            if (lastAvailableId != 0) getSystemService().cancel(lastAvailableId)
+            getSystemService().notify(id, builder.build())
+            lastAvailableId = id
         }
     }
 

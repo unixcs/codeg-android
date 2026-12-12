@@ -99,11 +99,11 @@ class OtaModelsTest {
         // "hello" (no newline) → the well-known vector from sha256sum.
         org.junit.Assert.assertEquals(
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-            OtaClient.sha256Hex("hello".toByteArray()),
+            OtaModels.sha256Hex("hello".toByteArray()),
         )
         org.junit.Assert.assertEquals(
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            OtaClient.sha256Hex(ByteArray(0)),
+            OtaModels.sha256Hex(ByteArray(0)),
         )
     }
 }

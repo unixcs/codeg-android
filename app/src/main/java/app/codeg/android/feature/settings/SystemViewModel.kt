@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -43,6 +44,9 @@ class SystemViewModel @Inject constructor(
             OtaInstallBus.events.collect { outcome ->
                 when (outcome) {
                     is OtaInstallOutcome.PendingUserAction -> _ui.update {
+                        // 批v208 审查 R1-P1: the confirm dialog is up — stop the
+                        // spinner, keep the row locked (see Screen's submitted check)
+                        // so a double-tap can't open a second session.
                         it.copy(otaSubmitting = false, otaSubmitted = true)
                     }
 
@@ -116,7 +120,7 @@ class SystemViewModel @Inject constructor(
     }
 
     fun checkOtaUpdate() {
-        _ui.update { it.copy(otaChecking = true, otaError = null, otaResult = null) }
+        _ui.update { it.copy(otaChecking = true, otaError = null, otaResult = null, otaSubmitted = false, otaApk = null) }
         viewModelScope.launch {
             try {
                 val result = otaManager.checkForUpdate()
@@ -142,7 +146,7 @@ class SystemViewModel @Inject constructor(
                 val apk = otaManager.downloadUpdate(release) { written, total ->
                     _ui.update { it.copy(otaProgress = written, otaTotal = total) }
                 }
-                _ui.update { it.copy(otaStage = OtaStage.Verifying) }
+                _ui.update { it.copy(otaStage = OtaStage.Verifying, otaApk = apk) }
                 otaManager.install(apk)
                 _ui.update { it.copy(otaStage = OtaStage.Idle, otaSubmitting = true) }
             } catch (e: CancellationException) {
@@ -153,6 +157,13 @@ class SystemViewModel @Inject constructor(
                 _ui.update { it.copy(otaStage = OtaStage.Idle, otaError = e.displayMessage()) }
             }
         }
+    }
+
+    /** MIUI fallback (批v208 审查 R2-P2): the verified APK is still in cache —
+     *  hand it to the ROM's own installer instead of a PackageInstaller session. */
+    fun installViaSystem() {
+        val apk = _ui.value.otaApk ?: return
+        otaManager.installViaSystem(apk)
     }
 
     fun clearOtaError() = _ui.update { it.copy(otaError = null) }
@@ -176,6 +187,8 @@ data class SystemUiState(
     val otaSubmitted: Boolean = false,
     val otaCanInstall: Boolean = true,
     val otaError: String? = null,
+    /** Verified APK still in cache — the fallback installer's input. */
+    val otaApk: File? = null,
 )
 
 /** OTA pipeline stage between "found update" and "system dialog is up". */

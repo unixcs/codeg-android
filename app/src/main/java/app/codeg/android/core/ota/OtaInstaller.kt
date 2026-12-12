@@ -8,9 +8,9 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import java.io.File
 
 /**
@@ -61,7 +61,12 @@ object OtaInstaller {
                 }
                 session.fsync()
                 val statusIntent = Intent(ACTION_INSTALL_STATUS)
-                    .setPackage(context.packageName)
+                    // 批v208 审查 R1-P0: the manifest receiver has no intent-filter
+                    // (closed component), so an action+package implicit intent would
+                    // never resolve — PackageInstaller's callback would be silently
+                    // dropped and the confirm dialog would never appear. Explicit
+                    // component only.
+                    .setClass(context, OtaInstallReceiver::class.java)
                 val pi = PendingIntent.getBroadcast(
                     context,
                     sessionId,
@@ -71,12 +76,10 @@ object OtaInstaller {
                 session.commit(pi.intentSender)
             }
         } catch (e: SecurityException) {
-            packageInstaller.abandonSession(sessionId)
+            runCatching { packageInstaller.abandonSession(sessionId) }
             throw OtaException("install grant missing")
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
         } catch (e: Exception) {
-            packageInstaller.abandonSession(sessionId)
+            runCatching { packageInstaller.abandonSession(sessionId) }
             throw OtaException("install failed: ${e.message}")
         }
     }
@@ -116,7 +119,7 @@ sealed interface OtaInstallOutcome {
 /**
  * Receiver side of the install session. Broadcast receivers can't take Hilt
  * constructor injection cleanly here (a plain manifest receiver for the
- * PendingIntent), so outcomes ride a process-wide [StateFlow] bus that
+ * PendingIntent), so outcomes ride a process-wide [SharedFlow] bus that
  * [OtaManager]/the System screen observe instead.
  */
 class OtaInstallReceiver : BroadcastReceiver() {
@@ -157,15 +160,22 @@ class OtaInstallReceiver : BroadcastReceiver() {
 
 /** Process-wide install-outcome bus (see [OtaInstallReceiver]). */
 object OtaInstallBus {
-    private val _events = MutableStateFlow<OtaInstallOutcome?>(null)
-    val events: StateFlow<OtaInstallOutcome?> = _events.asStateFlow()
+
+    /**
+     * 批v208 审查 R1-P1: replay-0 SharedFlow, not StateFlow — a sticky value
+     * would replay last install's Failure/submitted into the NEXT visit of the
+     * System screen (phantom errors). The two consumers (Application notifier
+     * + System screen VM) are both subscribed for the whole relevant window:
+     * the Application collector from process start, the VM one for the screen's
+     * lifetime, and install can only be triggered from that screen.
+     */
+    private val _events = MutableSharedFlow<OtaInstallOutcome>(
+        replay = 0,
+        extraBufferCapacity = 8,
+    )
+    val events: SharedFlow<OtaInstallOutcome> = _events.asSharedFlow()
 
     fun post(outcome: OtaInstallOutcome) {
-        _events.value = outcome
-    }
-
-    /** Consume the current outcome (UI ack). */
-    fun clear() {
-        _events.value = null
+        _events.tryEmit(outcome)
     }
 }

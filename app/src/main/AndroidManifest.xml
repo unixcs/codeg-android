@@ -25,8 +25,9 @@
     <!-- 批v208 OTA self-update: install the downloaded release APK via a
       PackageInstaller session. Android hard-limit: the system confirmation
       dialog still shows every time — this grant only lets the session commit
-      at all ("安装未知应用" per-source toggle). Not a Play policy concern:
-      the app is sideload-only. -->
+      at all ("安装未知应用" per-source toggle). API 28+ surface in code: the
+      only 33+ branch is the getParcelableExtra overload. Not a Play policy
+      concern: the app is sideload-only. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature
         android:name="android.hardware.camera.any"

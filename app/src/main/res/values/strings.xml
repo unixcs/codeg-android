@@ -461,6 +461,8 @@
 
     <!-- ===== Settings · App update (批v208 OTA) ===== -->
     <string name="system_app_update">App Update</string>
+    <string name="ota_check_now">Check for app updates</string>
+    <string name="ota_fallback_install">Install via system installer</string>
     <string name="ota_version_current">Current: %1$s (versionCode %2$d)</string>
     <string name="ota_download_install">Download &amp; install</string>
     <string name="ota_grant_install">Allow installs</string>
