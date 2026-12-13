@@ -3,7 +3,6 @@ package app.codeg.android.core.ota
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
-import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.plugins.timeout
@@ -46,7 +45,11 @@ class OtaClient @Inject constructor(
         val text = http.get(LATEST_RELEASE_URL) {
             header(HttpHeaders.Accept, "application/vnd.github+json")
             header(HttpHeaders.UserAgent, USER_AGENT)
-            timeout { apiTimeout() }
+            timeout {
+                connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                socketTimeoutMillis = SOCKET_TIMEOUT_MS
+                requestTimeoutMillis = REQUEST_TIMEOUT_MS
+            }
         }.let { response ->
             val status = response.status.value
             if (status !in 200..299) {
@@ -113,7 +116,11 @@ class OtaClient @Inject constructor(
     suspend fun fetchSha256(url: String): String {
         val text = http.get(url) {
             header(HttpHeaders.UserAgent, USER_AGENT)
-            timeout { apiTimeout() }
+            timeout {
+                connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                socketTimeoutMillis = SOCKET_TIMEOUT_MS
+                requestTimeoutMillis = REQUEST_TIMEOUT_MS
+            }
         }.let { response ->
             val status = response.status.value
             if (status !in 200..299) throw OtaException(OtaErrorKind.HTTP, "SHA-256 fetch HTTP $status")
@@ -138,12 +145,6 @@ class OtaClient @Inject constructor(
         if (!actual.equals(expected, ignoreCase = true)) {
             throw OtaException(OtaErrorKind.MISMATCH, "SHA-256 mismatch")
         }
-    }
-
-    private fun HttpRequestBuilder.apiTimeout() {
-        connectTimeoutMillis = CONNECT_TIMEOUT_MS
-        socketTimeoutMillis = SOCKET_TIMEOUT_MS
-        requestTimeoutMillis = REQUEST_TIMEOUT_MS
     }
 
     companion object {
