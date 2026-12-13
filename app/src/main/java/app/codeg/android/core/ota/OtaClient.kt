@@ -3,6 +3,7 @@ package app.codeg.android.core.ota
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.plugins.timeout
@@ -146,9 +147,9 @@ class OtaClient @Inject constructor(
     }
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 30_000
-        private const val SOCKET_TIMEOUT_MS = 60_000
-        private const val REQUEST_TIMEOUT_MS = 15 * 60_000
+        private const val CONNECT_TIMEOUT_MS = 30_000L
+        private const val SOCKET_TIMEOUT_MS = 60_000L
+        private const val REQUEST_TIMEOUT_MS = 15L * 60_000L
         const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/unixcs/codeg-android/releases/latest"
         const val USER_AGENT = "codeg-android-ota"

@@ -16,7 +16,7 @@ import app.codeg.android.core.common.DeepLinkBus
 import app.codeg.android.core.common.LocaleManager
 import app.codeg.android.core.ota.OtaNotifier
 import app.codeg.android.core.ota.OtaPromptController
-import dagger.hilt.AndroidEntryPoint
+import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 /**
