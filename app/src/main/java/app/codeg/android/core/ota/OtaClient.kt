@@ -3,7 +3,7 @@ package app.codeg.android.core.ota
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
-import io.ktor.client.HttpRequestBuilder
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.plugins.timeout
