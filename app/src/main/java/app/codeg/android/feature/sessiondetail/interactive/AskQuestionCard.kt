@@ -7,14 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -30,13 +28,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -54,8 +54,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.model.QuestionAnswer
@@ -87,10 +85,11 @@ fun AskQuestionCard(
     // re-expands — same outcome as the web card's error-path setCollapsed(false).
     var collapsed by remember(questions) { mutableStateOf(false) }
 
-    // Fullscreen expand (fengx.63): swap the whole card into a fullscreen dialog over
-    // the SAME selection state — see AskFullscreenDialog. `remember(questions)` is the
-    // same swap guard as `collapsed`: a replacement set renders fresh and expanded.
-    var fullscreen by remember(questions) { mutableStateOf(false) }
+    // Expandable bottom sheet (fengx.63 → sheet, 主人 2026-12-15 反馈全屏太空)：
+    // swap the whole card into a ModalBottomSheet over the SAME selection state —
+    // see AskBottomSheet. `remember(questions)` is the same swap guard as
+    // `collapsed`: a replacement set renders fresh and expanded.
+    var sheetOpen by remember(questions) { mutableStateOf(false) }
     val canSubmit = questions.all { isAnswered(it, selections, otherText) } && !submitting
 
     Column(
@@ -110,13 +109,14 @@ fun AskQuestionCard(
                     Text(stringResource(R.string.ask_needs_input_subtitle), fontSize = 12.sp, color = colors.textSecondary)
                 }
             }
-            // Fullscreen expand (fengx.63, artifacts-card parity): the bounded strip
+            // Expandable sheet (fengx.63, artifacts-card parity): the bounded strip
             // (35% of the screen once artifacts show) plus the body's own 360dp scroll
             // cap make a long option set unreachable at the bottom — this opens a
-            // fullscreen dialog over the same selection state. Offered collapsed or
-            // not: from the shrunk card it's the direct way to see everything.
+            // content-sized bottom sheet over the same selection state. Offered
+            // collapsed or not: from the shrunk card it's the direct way to see
+            // everything.
             IconButton(
-                onClick = { fullscreen = true },
+                onClick = { sheetOpen = true },
                 modifier = Modifier.size(28.dp),
             ) {
                 Icon(
@@ -186,22 +186,22 @@ fun AskQuestionCard(
         }
     }
 
-    if (fullscreen) {
-        AskFullscreenDialog(
+    if (sheetOpen) {
+        AskBottomSheet(
             questions = questions,
             selections = selections,
             otherText = otherText,
             submitting = submitting,
             onAnswer = {
-                fullscreen = false
+                sheetOpen = false
                 submitting = true
                 onSubmit(buildAnswer(questions, selections, otherText))
             },
             onSkip = {
-                fullscreen = false
+                sheetOpen = false
                 onSkip()
             },
-            onDismiss = { fullscreen = false },
+            onDismiss = { sheetOpen = false },
         )
     }
 }
@@ -345,14 +345,16 @@ internal fun toggleSelection(q: QuestionSpec, selections: MutableMap<String, Set
 }
 
 /**
- * 全屏查看并作答（fengx.63，主人 2026-12-10 反馈；PlanFullscreenDialog 范式）：
- * 交互条有产物卡时只剩 35% 屏高，卡体内又有 360dp 滚动帽，双层嵌套滚动让长
- * 选项集的底部够不着——右上角 ⤢ 把整张卡搬进全屏 Dialog，所有问题与选项一眼
- * 可见。与紧凑卡共用同一份 selections/otherText（两边实时同步）；提交/跳过
- * 仍走原卡回调，提交即收起全屏，转圈交给原卡按钮。
+ * 展开作答（fengx.63 → 底部弹层，主人 2026-12-15 反馈全屏太空）：交互条有产物卡时
+ * 只剩 35% 屏高，卡体内又有 360dp 滚动帽，双层嵌套滚动让长选项集的底部够不着——
+ * 右上角 ⤢ 把整张卡搬进 ModalBottomSheet。弹层大小跟内容走：短题集半屏见底、
+ * 背后遮罩还能瞥见会话上下文；长题集内部滚动、可上拉占满。下拉/点遮罩/右上 ✕
+ * 均可关闭。与紧凑卡共用同一份 selections/otherText（两边实时同步）；提交/跳过
+ * 仍走原卡回调，提交即收起弹层，转圈交给原卡按钮。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AskFullscreenDialog(
+private fun AskBottomSheet(
     questions: List<QuestionSpec>,
     selections: SnapshotStateMap<String, Set<String>>,
     otherText: SnapshotStateMap<String, String>,
@@ -363,93 +365,93 @@ private fun AskFullscreenDialog(
 ) {
     val colors = CodegTheme.colors
     val canSubmit = questions.all { isAnswered(it, selections, otherText) } && !submitting
-    Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
+        sheetState = sheetState,
+        containerColor = colors.bgElevated,
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = colors.bg) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        Icons.Rounded.CloseFullscreen,
+                        contentDescription = stringResource(R.string.interactive_collapse_fullscreen),
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.ask_needs_input_title),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        stringResource(R.string.ask_needs_input_subtitle),
+                        fontSize = 12.sp,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            // fill=false：内容短时弹层收缩到内容高（不留大片空白），内容长时占满
+            // 余量并转内部滚动——与弹层拖拽经嵌套滚动自动协调（先滚内容后拉弹层）。
             Column(
                 Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding(),
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            Icons.Rounded.CloseFullscreen,
-                            contentDescription = stringResource(R.string.interactive_collapse_fullscreen),
-                            tint = colors.textSecondary,
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.ask_needs_input_title),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            stringResource(R.string.ask_needs_input_subtitle),
-                            fontSize = 12.sp,
-                            color = colors.textSecondary,
-                        )
-                    }
+                for (q in questions) {
+                    QuestionBlock(
+                        question = q,
+                        showHeader = questions.size > 1,
+                        selected = selections[q.id].orEmpty(),
+                        otherText = otherText[q.id].orEmpty(),
+                        onToggle = { label -> toggleSelection(q, selections, label) },
+                        onOtherText = { otherText[q.id] = it },
+                    )
                 }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    for (q in questions) {
-                        QuestionBlock(
-                            question = q,
-                            showHeader = questions.size > 1,
-                            selected = selections[q.id].orEmpty(),
-                            otherText = otherText[q.id].orEmpty(),
-                            onToggle = { label -> toggleSelection(q, selections, label) },
-                            onOtherText = { otherText[q.id] = it },
-                        )
-                    }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                TextButton(onClick = onSkip, enabled = !submitting) {
+                    Text(stringResource(R.string.ask_skip), color = colors.textSecondary)
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                Box(Modifier.weight(1f))
+                Button(
+                    onClick = onAnswer,
+                    enabled = canSubmit,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent,
+                        disabledContainerColor = colors.accent.copy(alpha = 0.4f),
+                        disabledContentColor = colors.onAccent.copy(alpha = 0.8f),
+                    ),
                 ) {
-                    TextButton(onClick = onSkip, enabled = !submitting) {
-                        Text(stringResource(R.string.ask_skip), color = colors.textSecondary)
-                    }
-                    Box(Modifier.weight(1f))
-                    Button(
-                        onClick = onAnswer,
-                        enabled = canSubmit,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.accent,
-                            contentColor = colors.onAccent,
-                            disabledContainerColor = colors.accent.copy(alpha = 0.4f),
-                            disabledContentColor = colors.onAccent.copy(alpha = 0.8f),
-                        ),
-                    ) {
-                        if (submitting) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
-                        } else {
-                            Text(stringResource(R.string.ask_submit), fontWeight = FontWeight.SemiBold)
-                        }
+                    if (submitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onAccent)
+                    } else {
+                        Text(stringResource(R.string.ask_submit), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
