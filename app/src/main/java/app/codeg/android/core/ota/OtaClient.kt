@@ -140,7 +140,7 @@ class OtaClient @Inject constructor(
         }
     }
 
-    private fun io.ktor.client.HttpRequestBuilder.apiTimeout() {
+    private fun HttpRequestBuilder.apiTimeout() {
         connectTimeoutMillis = CONNECT_TIMEOUT_MS
         socketTimeoutMillis = SOCKET_TIMEOUT_MS
         requestTimeoutMillis = REQUEST_TIMEOUT_MS
