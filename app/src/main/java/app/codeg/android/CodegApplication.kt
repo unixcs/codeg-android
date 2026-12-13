@@ -14,9 +14,9 @@ import app.codeg.android.core.notify.KeepAliveService
 import app.codeg.android.core.notify.InteractiveNotifier
 import app.codeg.android.core.notify.TaskResultNotifier
 import app.codeg.android.core.notify.TaskResultWatcher
+import app.codeg.android.core.ota.OtaAutoChecker
 import app.codeg.android.core.ota.OtaInstallBus
 import app.codeg.android.core.ota.OtaInstallOutcome
-import app.codeg.android.core.ota.OtaManager
 import app.codeg.android.core.ota.OtaNotifier
 import app.codeg.android.di.ApplicationScope
 import dagger.hilt.android.HiltAndroidApp
@@ -90,7 +90,7 @@ class CodegApplication : Application() {
     // 批v208 OTA: cold-start update check + the install-session result
     // notifications. Same activation-injection rule as the notifiers above.
     @Inject
-    lateinit var otaManager: OtaManager
+    lateinit var otaAutoChecker: OtaAutoChecker
 
     @Inject
     lateinit var otaNotifier: OtaNotifier
@@ -140,11 +140,14 @@ class CodegApplication : Application() {
                     }
                 }
         }
-        // 批v208: delayed OTA check (off the critical startup path; silent on
-        // failure — retry next launch) and install-outcome notifications.
+        // 批v209: OTA checks no longer depend on process restarts — keep-alive
+        // means the process can outlive releases (实测: fengx.67 never reached a
+        // running fengx.66). start() wires foreground-edge (30 min throttle) +
+        // 6h cadence; this initial delayed pass covers the cold start itself.
+        otaAutoChecker.start()
         appScope.launch {
             kotlinx.coroutines.delay(6_000)
-            otaManager.startupCheckAndNotify()
+            otaAutoChecker.maybeCheck(force = true)
         }
         appScope.launch {
             OtaInstallBus.events.collect { outcome ->

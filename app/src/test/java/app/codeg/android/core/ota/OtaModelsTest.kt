@@ -95,6 +95,50 @@ class OtaModelsTest {
     }
 
     @org.junit.Test
+    fun cleanNotesStripsMarkdownNoise() {
+        val notes = """
+            |## v1.0.1-fengx.68
+            |
+            |- **应用内自更新**：修复交互
+            |- 下载超时独立
+            |
+            |**Full Changelog**: https://github.com/unixcs/codeg-android/compare/v1.0.1-fengx.66...v1.0.1-fengx.68
+        """.trimMargin()
+        val cleaned = OtaModels.cleanNotes(notes)
+        org.junit.Assert.assertFalse(cleaned.contains("**"))
+        org.junit.Assert.assertFalse(cleaned.contains("##"))
+        org.junit.Assert.assertFalse(cleaned.contains("compare/"))
+        org.junit.Assert.assertTrue(cleaned.contains("· 应用内自更新"))
+        org.junit.Assert.assertTrue(cleaned.contains("· 下载超时独立"))
+    }
+
+    @org.junit.Test
+    fun cleanNotesCapsLineCount() {
+        val notes = (1..20).joinToString("\n") { "- line $it" }
+        val cleaned = OtaModels.cleanNotes(notes, maxLines = 5)
+        org.junit.Assert.assertEquals(6, cleaned.lines().size) // 5 + ellipsis
+        org.junit.Assert.assertTrue(cleaned.endsWith("…"))
+        org.junit.Assert.assertTrue(cleaned.contains("· line 5"))
+        org.junit.Assert.assertFalse(cleaned.contains("line 6"))
+    }
+
+    @org.junit.Test
+    fun errorKindFromThrowableClassifiesTimeoutsAndDns() {
+        org.junit.Assert.assertEquals(
+            OtaErrorKind.TIMEOUT,
+            OtaErrorKind.fromThrowable(java.net.SocketTimeoutException("t")),
+        )
+        org.junit.Assert.assertEquals(
+            OtaErrorKind.NETWORK,
+            OtaErrorKind.fromThrowable(java.net.UnknownHostException("gh")),
+        )
+        org.junit.Assert.assertEquals(
+            OtaErrorKind.UNKNOWN,
+            OtaErrorKind.fromThrowable(java.io.IOException("mid-stream")),
+        )
+    }
+
+    @org.junit.Test
     fun shaDigestKnownVectors() {
         // "hello" (no newline) → the well-known vector from sha256sum.
         org.junit.Assert.assertEquals(

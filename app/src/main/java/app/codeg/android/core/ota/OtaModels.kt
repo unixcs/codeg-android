@@ -38,6 +38,34 @@ data class OtaRelease(
     val sizeBytes: Long,
 )
 
+/**
+ * 批v209: failure taxonomy — raw exception strings never reach the user; every
+ * surface (System card, update dialog) maps [OtaErrorKind] to a localized
+ * one-liner (OtaErrorRes.messageRes) and may append the technical detail below.
+ */
+enum class OtaErrorKind {
+    NETWORK, TIMEOUT, HTTP, PARSE, NO_SHA, MISMATCH, GRANT, INSTALL, UNKNOWN;
+
+    companion object {
+        /** Classify by exception type name — no ktor imports here, so this stays
+         *  JVM-unit-testable; name matching survives ktor version drift. */
+        fun fromThrowable(t: Throwable): OtaErrorKind {
+            val name = t::class.simpleName ?: return UNKNOWN
+            return when {
+                name.contains("ConnectTimeout") || name.contains("SocketTimeout") -> TIMEOUT
+                name.contains("UnknownHost") || name.contains("ConnectException") -> NETWORK
+                else -> UNKNOWN
+            }
+        }
+    }
+}
+
+/** Typed OTA failure: [kind] drives the localized message, [message] is the
+ *  technical detail (shown small and secondary, if at all). */
+class OtaException(val kind: OtaErrorKind, message: String) : Exception(message) {
+    constructor(message: String) : this(OtaErrorKind.UNKNOWN, message)
+}
+
 object OtaModels {
 
     /** Matches the fork serial in `v1.0.1-fengx.66` / `1.0.1-fengx.66-legacy`. */
@@ -96,7 +124,22 @@ object OtaModels {
     fun sha256Hex(bytes: ByteArray): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
-}
 
-/** Typed OTA failures (surfaced on the System screen as [message]). */
-class OtaException(message: String) : Exception(message)
+    /**
+     * 批v209: release bodies arrive as raw CHANGELOG markdown (fengx.54+: `## vX`
+     * heading, `- ` bullets, `**Full Changelog**:` compare-URL tail). There is no
+     * markdown engine on-device — rendered as-is it shows bare asterisks and a
+     * raw URL block (实测: fengx.66 System card). Strip the noise: bold markers,
+     * headings, the compare tail; bullets become `·`; blank runs collapse; cap
+     * at [maxLines] with an ellipsis.
+     */
+    fun cleanNotes(notes: String, maxLines: Int = 10): String {
+        val cleaned = notes.lines()
+            .map { it.replace("**", "").trim() }
+            .filter { it.isNotEmpty() }
+            .filterNot { it.startsWith("#") }
+            .filterNot { it.contains("Full Changelog", ignoreCase = true) || it.contains("/compare/", ignoreCase = true) }
+            .map { if (it.startsWith("- ")) "· " + it.substring(2) else it }
+        return cleaned.take(maxLines).joinToString("\n") + if (cleaned.size > maxLines) "\n…" else ""
+    }
+}

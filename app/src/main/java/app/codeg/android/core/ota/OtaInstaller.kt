@@ -49,9 +49,9 @@ object OtaInstaller {
         val sessionId = try {
             packageInstaller.createSession(sessionParams)
         } catch (e: SecurityException) {
-            throw OtaException("install grant missing")
+            throw OtaException(OtaErrorKind.GRANT, "install grant missing")
         } catch (e: Exception) {
-            throw OtaException("session create failed: ${e.message}")
+            throw OtaException(OtaErrorKind.INSTALL, "session create failed: ${e.message}")
         }
         try {
             packageInstaller.openSession(sessionId).use { session ->

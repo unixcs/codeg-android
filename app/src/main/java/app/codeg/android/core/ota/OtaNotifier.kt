@@ -46,6 +46,9 @@ class OtaNotifier @Inject constructor(
     private fun contentIntent(): PendingIntent {
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: Intent(context, MainActivity::class.java)
+        // 批v209: tapping the notification opens the app AND pops the update
+        // dialog — one beat, no digging through Settings.
+        intent.putExtra(EXTRA_OPEN_OTA, true)
         return PendingIntent.getActivity(
             context,
             47_999,
@@ -127,6 +130,9 @@ class OtaNotifier @Inject constructor(
 
     companion object {
         const val CHANNEL_APP_UPDATES = "app_updates"
+
+        /** 批v209: launch-intent extra — recipient pops the update dialog. */
+        const val EXTRA_OPEN_OTA = "app.codeg.ota.EXTRA_OPEN_OTA"
         /** Stable ongoing-progress id (47-family; notifiers use 31/37/41/42/43). */
         const val PROGRESS_ID = 47_001
     }

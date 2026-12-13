@@ -6,6 +6,7 @@ import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.model.AppUpdateCheckResult
 import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.displayMessage
+import app.codeg.android.core.ota.OtaErrorKind
 import app.codeg.android.core.ota.OtaException
 import app.codeg.android.core.ota.OtaInstallBus
 import app.codeg.android.core.ota.OtaInstallOutcome
@@ -58,7 +59,8 @@ class SystemViewModel @Inject constructor(
                         it.copy(
                             otaStage = OtaStage.Idle,
                             otaSubmitting = false,
-                            otaError = outcome.message ?: "install failed",
+                            otaErrorKind = OtaErrorKind.INSTALL,
+                            otaErrorDetail = outcome.message ?: "install failed",
                         )
                     }
                 }
@@ -120,15 +122,17 @@ class SystemViewModel @Inject constructor(
     }
 
     fun checkOtaUpdate() {
-        _ui.update { it.copy(otaChecking = true, otaError = null, otaResult = null, otaSubmitted = false, otaApk = null) }
+        _ui.update { it.copy(otaChecking = true, otaErrorKind = null, otaErrorDetail = null, otaResult = null, otaSubmitted = false, otaApk = null) }
         viewModelScope.launch {
             try {
                 val result = otaManager.checkForUpdate()
                 _ui.update { it.copy(otaChecking = false, otaResult = result) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: OtaException) {
+                _ui.update { it.copy(otaChecking = false, otaErrorKind = e.kind, otaErrorDetail = e.message) }
             } catch (e: Exception) {
-                _ui.update { it.copy(otaChecking = false, otaError = e.displayMessage()) }
+                _ui.update { it.copy(otaChecking = false, otaErrorKind = OtaErrorKind.fromThrowable(e), otaErrorDetail = e.displayMessage()) }
             }
         }
     }
@@ -140,7 +144,7 @@ class SystemViewModel @Inject constructor(
             otaManager.openUnknownSourceSettings()
             return
         }
-        _ui.update { it.copy(otaStage = OtaStage.Downloading, otaProgress = 0, otaTotal = null, otaError = null, otaSubmitted = false) }
+        _ui.update { it.copy(otaStage = OtaStage.Downloading, otaProgress = 0, otaTotal = null, otaErrorKind = null, otaErrorDetail = null, otaSubmitted = false) }
         viewModelScope.launch {
             try {
                 val apk = otaManager.downloadUpdate(release) { written, total ->
@@ -152,9 +156,9 @@ class SystemViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: OtaException) {
-                _ui.update { it.copy(otaStage = OtaStage.Idle, otaError = e.message ?: "OTA failed") }
+                _ui.update { it.copy(otaStage = OtaStage.Idle, otaErrorKind = e.kind, otaErrorDetail = e.message) }
             } catch (e: Exception) {
-                _ui.update { it.copy(otaStage = OtaStage.Idle, otaError = e.displayMessage()) }
+                _ui.update { it.copy(otaStage = OtaStage.Idle, otaErrorKind = OtaErrorKind.fromThrowable(e), otaErrorDetail = e.displayMessage()) }
             }
         }
     }
@@ -166,7 +170,7 @@ class SystemViewModel @Inject constructor(
         otaManager.installViaSystem(apk)
     }
 
-    fun clearOtaError() = _ui.update { it.copy(otaError = null) }
+    fun clearOtaError() = _ui.update { it.copy(otaErrorKind = null, otaErrorDetail = null) }
 }
 
 data class SystemUiState(
@@ -186,7 +190,9 @@ data class SystemUiState(
     val otaSubmitting: Boolean = false,
     val otaSubmitted: Boolean = false,
     val otaCanInstall: Boolean = true,
-    val otaError: String? = null,
+    /** 批v209: typed failure → localized message + optional technical detail. */
+    val otaErrorKind: OtaErrorKind? = null,
+    val otaErrorDetail: String? = null,
     /** Verified APK still in cache — the fallback installer's input. */
     val otaApk: File? = null,
 )

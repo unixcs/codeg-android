@@ -8,6 +8,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -21,8 +23,9 @@ import javax.inject.Singleton
  * 2. [downloadUpdate] — stream the flavor-matched APK into `cacheDir/ota/`,
  *    verify the release's `.sha256` asset before the file counts as real.
  * 3. [install] — PackageInstaller session (fallback: system installer intent).
- * 4. [startupCheckAndNotify] — delayed cold-start pass posting a local
- *    notification once per new release tag.
+ * 4. [notifyOnce] — announce a new release tag once (device-local memory);
+ *    when to CHECK is [OtaAutoChecker]'s job (foreground edge + 6h cadence,
+ *    批v209 — cold-start-only checks miss keep-alive processes entirely).
  *
  * Zero server involvement: the existing `check_app_update` RPC reports the
  * FORK SERVER's version, not the APK's — that path stays untouched.
@@ -66,12 +69,14 @@ class OtaManager @Inject constructor(
     private val isLegacyFlavor: Boolean
         get() = BuildConfig.FLAVOR == "legacy"
 
+    private val downloadMutex = Mutex()
+
     suspend fun checkForUpdate(): OtaCheckResult {
         val release = client.fetchLatestRelease()
         val current = currentVersionName()
         val available = if (OtaModels.isNewer(current, release.tagName)) {
             OtaModels.selectRelease(release, legacy = isLegacyFlavor)
-                ?: throw OtaException("release has no APK asset for this flavor")
+                ?: throw OtaException(OtaErrorKind.PARSE, "release has no APK asset for this flavor")
         } else {
             null
         }
@@ -83,23 +88,14 @@ class OtaManager @Inject constructor(
     }
 
     /**
-     * Cold-start pass: check, and when a NEW release tag exists (different
-     * from the last one we announced) post the local notification. Fully
-     * guarded — a background update check must never crash the app.
+     * 批v209: notify about [release] once per tag (device-local memory). The
+     * announcement decision moved to [OtaAutoChecker]; this is just the
+     * bookkeeping so background checks stay "remind once, not nag".
      */
-    suspend fun startupCheckAndNotify() {
-        try {
-            val result = checkForUpdate()
-            val release = result.available ?: return
-            if (appSettingsStore.settings.first().otaLastNotifiedTag == release.tag) return
-            notifier.postUpdateAvailable(release.tag.removePrefix("v"), release.notes)
-            appSettingsStore.setOtaLastNotifiedTag(release.tag)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // No network / rate-limited / offline at cold start: silently try
-            // again next launch. Nothing here is worth a user-visible error.
-        }
+    suspend fun notifyOnce(release: OtaRelease) {
+        if (appSettingsStore.settings.first().otaLastNotifiedTag == release.tag) return
+        notifier.postUpdateAvailable(release.tag.removePrefix("v"), release.notes)
+        appSettingsStore.setOtaLastNotifiedTag(release.tag)
     }
 
     /**
@@ -111,6 +107,9 @@ class OtaManager @Inject constructor(
         release: OtaRelease,
         onProgress: (written: Long, total: Long?) -> Unit = { _, _ -> },
     ): File = withContext(Dispatchers.IO) {
+        // 批v209: the System screen and the in-app dialog share this pipeline —
+        // a double-click must not interleave two writers on the same target file.
+        downloadMutex.withLock {
         val dir = File(context.cacheDir, "ota").apply { mkdirs() }
         // One target name per release tag: a re-download overwrites cleanly,
         // and older tags get swept on every download (60s grace like 批v178).
@@ -128,7 +127,7 @@ class OtaManager @Inject constructor(
             // 批v208 审查 R1-P1: fail-closed. A release without a .sha256 asset is
             // not verifiable, and "probably fine" bytes must never reach the
             // installer (GitHub edge caches have served stale assets before).
-            if (expected == null) throw OtaException("no sha256 asset for release")
+            if (expected == null) throw OtaException(OtaErrorKind.NO_SHA, "no sha256 asset for release")
             client.verifySha256(apk, expected)
             notifier.clearProgress()
             apk
@@ -140,6 +139,7 @@ class OtaManager @Inject constructor(
             apk.delete()
             notifier.clearProgress()
             throw e
+        }
         }
     }
 

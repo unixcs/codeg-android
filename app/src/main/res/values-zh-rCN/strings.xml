@@ -480,6 +480,25 @@
     <string name="ota_notif_installed_text">新版本就绪，重新打开应用即可使用。</string>
     <string name="ota_notif_failed_title">更新失败</string>
     <string name="ota_notif_failed_text">安装未能完成，请到设置里重试。</string>
+    <string name="ota_prompt_title">发现新版本 %1$s</string>
+    <string name="ota_prompt_confirm">立即更新</string>
+    <string name="ota_prompt_later">稍后</string>
+    <string name="ota_prompt_retry">重试</string>
+    <string name="ota_prompt_cancel">取消</string>
+    <string name="ota_prompt_ok">知道了</string>
+    <string name="ota_prompt_submitted">已下载并校验通过——请在系统弹窗里点「安装」。</string>
+    <string name="ota_prompt_verifying">校验中…</string>
+    <string name="ota_prompt_size">安装包大小：%1$d MB</string>
+    <string name="ota_retry">重新下载安装</string>
+    <string name="ota_err_network">连不上 GitHub 更新源，请检查网络或 App 内代理。</string>
+    <string name="ota_err_timeout">连接超时，请稍后再试。</string>
+    <string name="ota_err_http">更新源返回异常。</string>
+    <string name="ota_err_parse">更新信息解析失败。</string>
+    <string name="ota_err_no_sha">该版本缺少 SHA-256 校验文件，已按安全策略拒绝安装。</string>
+    <string name="ota_err_mismatch">校验失败（安装包与校验不符），已删除下载。</string>
+    <string name="ota_err_grant">需要先授权「安装未知应用」，已为你打开系统设置。</string>
+    <string name="ota_err_install">安装提交失败。</string>
+    <string name="ota_err_unknown">更新出错。</string>
 
     <!-- ===== Settings · Model Providers ===== -->
     <string name="providers_empty_title">暂无服务商</string>

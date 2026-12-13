@@ -36,6 +36,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.component.CodegTextField
 import app.codeg.android.core.designsystem.theme.CodegTheme
+import app.codeg.android.core.ota.OtaErrorKind
+import app.codeg.android.core.ota.OtaModels
+import app.codeg.android.core.ota.messageRes
 
 @Composable
 fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
@@ -71,7 +74,14 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                     val release = r.available
                     if (release != null) {
                         Text(stringResource(R.string.system_update_available, release.tag.removePrefix("v")), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
-                        if (release.notes.isNotBlank()) Text(release.notes, fontSize = 12.sp, color = colors.textTertiary)
+                        // 批v209: notes arrive as raw CHANGELOG markdown — strip
+                        // bold markers/heading/compare-URL noise before display.
+                        if (release.notes.isNotBlank()) {
+                            Text(OtaModels.cleanNotes(release.notes), fontSize = 12.sp, color = colors.textTertiary)
+                            if (release.sizeBytes > 0) {
+                                Text(stringResource(R.string.ota_prompt_size, release.sizeBytes / (1024 * 1024)), fontSize = 12.sp, color = colors.textTertiary)
+                            }
+                        }
                         when (ui.otaStage) {
                             OtaStage.Downloading -> {
                                 val total = ui.otaTotal
@@ -102,11 +112,20 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                     }
                 }
             }
-            ui.otaError?.let { err ->
-                Text(err, fontSize = 13.sp, color = colors.danger, modifier = Modifier.clickable(onClick = viewModel::clearOtaError))
+            ui.otaErrorKind?.let { kind ->
+                // 批v209: localized failure class + small technical detail;
+                // tap to dismiss, plus a one-tap retry of the whole flow.
+                Text(
+                    stringResource(kind.messageRes()) + (ui.otaErrorDetail?.takeIf { it.isNotBlank() }?.let { "\n$it" } ?: ""),
+                    fontSize = 13.sp,
+                    color = colors.danger,
+                    modifier = Modifier.clickable(onClick = viewModel::clearOtaError),
+                )
                 // 批v208 审查 R2-P2: MIUI 回退逃生门 — verified APK 还在缓存里。
                 if (ui.otaApk != null) {
                     PillButton(stringResource(R.string.ota_fallback_install), loading = false, onClick = viewModel::installViaSystem)
+                } else if (ui.otaResult?.available != null) {
+                    PillButton(stringResource(R.string.ota_retry), loading = false, onClick = viewModel::downloadAndInstall)
                 }
             }
         }

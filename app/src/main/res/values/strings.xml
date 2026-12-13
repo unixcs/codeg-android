@@ -480,6 +480,25 @@
     <string name="ota_notif_installed_text">The new version is ready — relaunch to use it.</string>
     <string name="ota_notif_failed_title">Update failed</string>
     <string name="ota_notif_failed_text">The install didn\'t complete. Try again from Settings.</string>
+    <string name="ota_prompt_title">New version %1$s available</string>
+    <string name="ota_prompt_confirm">Update now</string>
+    <string name="ota_prompt_later">Later</string>
+    <string name="ota_prompt_retry">Retry</string>
+    <string name="ota_prompt_cancel">Cancel</string>
+    <string name="ota_prompt_ok">Got it</string>
+    <string name="ota_prompt_submitted">Downloaded &amp; verified — tap Install in the system dialog.</string>
+    <string name="ota_prompt_verifying">Verifying…</string>
+    <string name="ota_prompt_size">Package size: %1$d MB</string>
+    <string name="ota_retry">Retry download</string>
+    <string name="ota_err_network">Can\'t reach GitHub — check your network or the in-app proxy.</string>
+    <string name="ota_err_timeout">Connection timed out — try again later.</string>
+    <string name="ota_err_http">The update source returned an error.</string>
+    <string name="ota_err_parse">Couldn\'t parse the update info.</string>
+    <string name="ota_err_no_sha">This release has no SHA-256 checksum file — install refused (safety policy).</string>
+    <string name="ota_err_mismatch">Checksum mismatch — the download was discarded.</string>
+    <string name="ota_err_grant">Needs the install-unknown-apps grant — opened system settings.</string>
+    <string name="ota_err_install">Couldn\'t submit the install.</string>
+    <string name="ota_err_unknown">Update failed.</string>
 
     <!-- ===== Settings · Model Providers ===== -->
     <string name="providers_empty_title">No providers</string>

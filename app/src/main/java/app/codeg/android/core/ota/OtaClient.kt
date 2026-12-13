@@ -5,6 +5,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
@@ -44,15 +45,16 @@ class OtaClient @Inject constructor(
         val text = http.get(LATEST_RELEASE_URL) {
             header(HttpHeaders.Accept, "application/vnd.github+json")
             header(HttpHeaders.UserAgent, USER_AGENT)
+            timeout { apiTimeout() }
         }.let { response ->
             val status = response.status.value
             if (status !in 200..299) {
-                throw OtaException("GitHub API HTTP $status")
+                throw OtaException(OtaErrorKind.HTTP, "GitHub API HTTP $status")
             }
             response.bodyAsText()
         }
         return runCatching { json.decodeFromString(GitHubRelease.serializer(), text) }
-            .getOrElse { throw OtaException("GitHub release parse failed") }
+            .getOrElse { throw OtaException(OtaErrorKind.PARSE, "GitHub release parse failed") }
     }
 
     /**
@@ -67,11 +69,20 @@ class OtaClient @Inject constructor(
     ): Long {
         var written = 0L
         var lastReport = -1L
+        // 批v209: per-request timeouts — the injected client's engine defaults
+        // (~30s) strangled real downloads on the phone (0 MB + raw error). The
+        // APK is tens of MB over whatever route reaches GitHub; 15 min request
+        // ceiling, 60 s between-chunk floor, fail fast on connect.
         http.prepareGet(url) {
             header(HttpHeaders.UserAgent, USER_AGENT)
+            timeout {
+                connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                socketTimeoutMillis = SOCKET_TIMEOUT_MS
+                requestTimeoutMillis = REQUEST_TIMEOUT_MS
+            }
         }.execute { response ->
             val status = response.status.value
-            if (status !in 200..299) throw OtaException("Download HTTP $status")
+            if (status !in 200..299) throw OtaException(OtaErrorKind.HTTP, "Download HTTP $status")
             val expected = response.contentLength()?.takeIf { it > 0 }
             onProgress(0, expected)
             val channel = response.bodyAsChannel()
@@ -92,7 +103,7 @@ class OtaClient @Inject constructor(
                 }
             }
             if (expected != null && written != expected) {
-                throw OtaException("Download truncated ($written of $expected bytes)")
+                throw OtaException(OtaErrorKind.NETWORK, "Download truncated ($written of $expected bytes)")
             }
         }
         return written
@@ -101,13 +112,14 @@ class OtaClient @Inject constructor(
     suspend fun fetchSha256(url: String): String {
         val text = http.get(url) {
             header(HttpHeaders.UserAgent, USER_AGENT)
+            timeout { apiTimeout() }
         }.let { response ->
             val status = response.status.value
-            if (status !in 200..299) throw OtaException("SHA-256 fetch HTTP $status")
+            if (status !in 200..299) throw OtaException(OtaErrorKind.HTTP, "SHA-256 fetch HTTP $status")
             response.bodyAsText()
         }
         return OtaModels.parseSha256(text)
-            ?: throw OtaException("SHA-256 asset unparseable")
+            ?: throw OtaException(OtaErrorKind.NO_SHA, "SHA-256 asset unparseable")
     }
 
     /** Streaming digest of [file] compared against [expected]; throws on mismatch. */
@@ -123,11 +135,20 @@ class OtaClient @Inject constructor(
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
         if (!actual.equals(expected, ignoreCase = true)) {
-            throw OtaException("SHA-256 mismatch")
+            throw OtaException(OtaErrorKind.MISMATCH, "SHA-256 mismatch")
         }
     }
 
+    private fun io.ktor.client.HttpRequestBuilder.apiTimeout() {
+        connectTimeoutMillis = CONNECT_TIMEOUT_MS
+        socketTimeoutMillis = SOCKET_TIMEOUT_MS
+        requestTimeoutMillis = REQUEST_TIMEOUT_MS
+    }
+
     companion object {
+        private const val CONNECT_TIMEOUT_MS = 30_000
+        private const val SOCKET_TIMEOUT_MS = 60_000
+        private const val REQUEST_TIMEOUT_MS = 15 * 60_000
         const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/unixcs/codeg-android/releases/latest"
         const val USER_AGENT = "codeg-android-ota"

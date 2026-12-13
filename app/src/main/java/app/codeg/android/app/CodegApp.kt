@@ -17,6 +17,7 @@ import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.feature.main.MainShell
 import app.codeg.android.feature.onboarding.OnboardingScreen
 import app.codeg.android.feature.server.ServerEditorScreen
+import app.codeg.android.feature.settings.OtaUpdateDialog
 
 /**
  * Root of the app: applies the theme (from persisted appearance settings) and the
@@ -60,6 +61,9 @@ fun CodegApp(appViewModel: AppViewModel = hiltViewModel()) {
                 list.isEmpty() && !anySaved -> OnboardingRoot()
                 else -> MainShell(appViewModel, list)
             }
+            // 批v209: the update dialog lives at the root — it pops above any
+            // screen (Play In-App Updates beat; notification taps land here too).
+            OtaUpdateDialog()
         }
     }
 }

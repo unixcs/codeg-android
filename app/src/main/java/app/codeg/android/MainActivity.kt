@@ -14,7 +14,10 @@ import androidx.core.content.ContextCompat
 import app.codeg.android.app.CodegApp
 import app.codeg.android.core.common.DeepLinkBus
 import app.codeg.android.core.common.LocaleManager
-import dagger.hilt.android.AndroidEntryPoint
+import app.codeg.android.core.ota.OtaNotifier
+import app.codeg.android.core.ota.OtaPromptController
+import dagger.hilt.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * Single-activity host. The whole UI is Compose; this activity enables
@@ -30,6 +33,9 @@ import dagger.hilt.android.AndroidEntryPoint
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var otaPromptController: OtaPromptController
 
     /** Registered as a field (must happen before RESUMED); the callback is
      *  deliberately empty — grant/deny changes nothing in this activity. */
@@ -49,7 +55,15 @@ class MainActivity : ComponentActivity() {
         // launch intent — re-dispatching it yanked the user out of whatever screen
         // they were on and back to the deep-linked session. onNewIntent covers
         // real new links.
-        if (savedInstanceState == null) DeepLinkBus.dispatch(intent?.data)
+        if (savedInstanceState == null) {
+            DeepLinkBus.dispatch(intent?.data)
+            // 批v209: update notification tap → app opens with the update dialog
+            // already up (extra consumed once; recreation re-dispatch suppressed
+            // by the savedInstanceState guard, same as deep links).
+            if (intent?.getBooleanExtra(OtaNotifier.EXTRA_OPEN_OTA, false) == true) {
+                otaPromptController.showForLatest()
+            }
+        }
         maybeRequestNotificationPermission()
     }
 
@@ -57,6 +71,9 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         DeepLinkBus.dispatch(intent.data)
+        if (intent.getBooleanExtra(OtaNotifier.EXTRA_OPEN_OTA, false) == true) {
+            otaPromptController.showForLatest()
+        }
     }
 
     private fun maybeRequestNotificationPermission() {
