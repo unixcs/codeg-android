@@ -3814,8 +3814,8 @@ class SessionDetailViewModel @Inject constructor(
      * [force] = false lets a re-probe hit a warm cache instead of respawning the CLI.
      */
     fun refreshAgentOptions(
-        onLoaded: suspend (AgentOptionsData) -> Unit,
         force: Boolean = true,
+        onLoaded: suspend (AgentOptionsData) -> Unit,
     ): Job {
         val c = client ?: return Job().apply { complete() }
         val key = catalogKey()
