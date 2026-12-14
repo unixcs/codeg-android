@@ -3652,6 +3652,8 @@ class SessionDetailViewModel @Inject constructor(
      * instantly from the cache while a background refresh revalidates.
      * [CachedOptions] is only the raw catalog; the remembered-pick resolution below
      * still runs per open so a changed preference is honored without re-probing.
+     * 批v211: probes are seeded with the remembered config picks (the model), so the
+     * sheet's effort rows match the selected model instead of the server default.
      */
     /** RPC session snapshot with a 30s per-conversation TTL, shared by three consumers
      *  (slash-command load, the options sheet, and the load() prewarm) — and the Fork
@@ -3723,21 +3725,33 @@ class SessionDetailViewModel @Inject constructor(
     private fun catalogKey(): Pair<AgentType, String?> = agent to folder?.path
 
     /** Store key: the VM-level pair plus the serverId — workspace paths collide across
-     *  devices, and a probe result is only valid for the server that produced it. */
-    private fun catalogStoreKey(): String {
+     *  devices, and a probe result is only valid for the server that produced it.
+     *  批v211: the config seed is part of the key too (`c:` suffix, same contract as
+     *  [AgentOptionsProber.probe]) — a catalog probed for model A must not answer for
+     *  model B, because per-model options (CodeBuddy's thought_level effort list)
+     *  differ per model. */
+    private fun catalogStoreKey(configValues: Map<String, String> = emptyMap()): String {
         val (agentType, path) = catalogKey()
-        return "${profile?.id ?: "-"}|${agentType.wire}|${path.orEmpty()}"
+        val configKey = configValues.toSortedMap().entries.joinToString(",") { "${it.key}=${it.value}" }
+        return "${profile?.id ?: "-"}|${agentType.wire}|${path.orEmpty()}|c:$configKey"
     }
 
     /** [AgentCatalogStore]-backed catalog read. Default path is stale-first (instant);
      *  `force = true` skips the cache read for the sheet's revalidate pass while still
      *  sharing the store's single-flight probe — a failed probe never destroys the
      *  stale entry, so "close and reopen the sheet" is always instant. */
-    private suspend fun describeCatalog(c: CodegClient, force: Boolean = false): AgentOptionsSnapshot? {
+    private suspend fun describeCatalog(
+        c: CodegClient,
+        force: Boolean = false,
+        configValues: Map<String, String> = emptyMap(),
+    ): AgentOptionsSnapshot? {
         val key = catalogKey()
-        if (!force) catalogStore.get(catalogStoreKey())?.let { return it }
-        return catalogStore.getOrProbe(catalogStoreKey()) {
-            runCatching { c.describeAgentOptions(key.first, key.second) }.getOrNull()
+        val storeKey = catalogStoreKey(configValues)
+        if (!force) catalogStore.get(storeKey)?.let { return it }
+        return catalogStore.getOrProbe(storeKey) {
+            runCatching {
+                c.describeAgentOptions(key.first, key.second, configValues.takeIf { it.isNotEmpty() })
+            }.getOrNull()
         }.await()
     }
 
@@ -3762,15 +3776,19 @@ class SessionDetailViewModel @Inject constructor(
         }
         // No live session (draft / idle) — probe the catalog and pre-select the remembered
         // pick so the sheet opens on the user's last-used mode/config, not the server default.
-        val described = describeCatalog(c)
-        val modes = described?.modes
-        val options = described?.configOptions.orEmpty()
-        // Same layered resolution as [connectWithPreferences] (v133): conversation picks
-        // override per field; the agent-level pref fills in whatever it never picked.
+        // 批v211: prefs resolve BEFORE the probe so the remembered picks seed it. The
+        // server skips unknown/unoffered values (same preferred-values contract as
+        // acp_connect), so stale saved keys are safe; probing bare always returned the
+        // default model's effort list — the reported "切换模型强度不变" bug.
         val conv = if (convId != null) {
             runCatching { conversationPrefs.prefs(profile?.id, convId, agent) }.getOrNull()
         } else null
         val prefs = resolveSelectorPrefs(conv, runCatching { selectorPrefs.prefs(agent) }.getOrNull() ?: SelectorPrefs())
+        val described = describeCatalog(c, configValues = prefs.configValues.orEmpty())
+        val modes = described?.modes
+        val options = described?.configOptions.orEmpty()
+        // Same layered resolution as [connectWithPreferences] (v133): conversation picks
+        // override per field; the agent-level pref fills in whatever it never picked.
         val modeId = prefs.modeId?.takeIf { saved -> modes?.availableModes?.any { it.id == saved } == true }
             ?: modes?.currentModeId
         val config = options.associate { opt ->
@@ -3787,8 +3805,18 @@ class SessionDetailViewModel @Inject constructor(
      * and reports the fresh resolution via [onLoaded], unless the agent/folder context
      * changed meanwhile. Errors are swallowed: a stale cache beats no data, and the
      * user's next apply reconciles. Returns the Job so a caller can join it.
+     * 批v211: a live session is served from its SNAPSHOT — it is authoritative (the
+     * agent rebuilds per-model options itself after `set_config_option`); probing a
+     * draft catalog there would visually roll back in-session picks. Drafts/idle
+     * probe the catalog seeded with the remembered picks (same seed as
+     * [loadAgentOptions] — one seed ⇒ one store key, so the per-model catalog the
+     * post-pick re-probe stores is exactly what the next open reads from cache).
+     * [force] = false lets a re-probe hit a warm cache instead of respawning the CLI.
      */
-    fun refreshAgentOptions(onLoaded: suspend (AgentOptionsData) -> Unit): Job {
+    fun refreshAgentOptions(
+        onLoaded: suspend (AgentOptionsData) -> Unit,
+        force: Boolean = true,
+    ): Job {
         val c = client ?: return Job().apply { complete() }
         val key = catalogKey()
         val forAgent = key.first
@@ -3798,7 +3826,35 @@ class SessionDetailViewModel @Inject constructor(
         val forConvId = conversationId
         return viewModelScope.launch {
             try {
-                val described = describeCatalog(c, force = true) ?: return@launch
+                // Live snapshot present → serve from it (批v211). applyConfig evicts the
+                // snapshot cache on a confirmed pick, so this read is fresh exactly when
+                // it matters (the post-pick re-probe); a plain sheet open rides the TTL.
+                if (forConvId != null) {
+                    val live = snapshotFor(c, forConvId)
+                    if (live != null && (live.modes != null || live.configOptions.isNotEmpty())) {
+                        if (agent != forAgent || folder?.path != forFolder?.path || conversationId != forConvId) return@launch
+                        onLoaded(
+                            AgentOptionsData(
+                                live.modes,
+                                live.configOptions,
+                                live.modes?.currentModeId,
+                                live.configOptions.currentValues(),
+                            ),
+                        )
+                        return@launch
+                    }
+                }
+                // Same seed as [loadAgentOptions]: the remembered picks (the model in
+                // particular). Probing a different seed would key a catalog the next
+                // open never reads back (批v211 review P0).
+                val seedConv = forConvId?.let {
+                    runCatching { conversationPrefs.prefs(profile?.id, it, forAgent) }.getOrNull()
+                }
+                val seed = resolveSelectorPrefs(
+                    seedConv,
+                    runCatching { selectorPrefs.prefs(forAgent) }.getOrDefault(SelectorPrefs()),
+                ).configValues.orEmpty()
+                val described = describeCatalog(c, force = force, configValues = seed) ?: return@launch
                 // Context switched while the probe ran — the sheet already reloaded for
                 // the new context; this result is for a dead key.
                 if (agent != forAgent || folder?.path != forFolder?.path || conversationId != forConvId) return@launch

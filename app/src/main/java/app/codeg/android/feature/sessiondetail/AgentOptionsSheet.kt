@@ -156,6 +156,10 @@ fun AgentOptionsSheet(
     // with no explanation. Gating notices per selector keeps "the pick I just made failed"
     // attached to that pick.
     val applySeqByKey = remember { mutableMapOf<String, Long>() }
+    // 批v211: the in-flight post-pick re-probe. A newer model pick cancels the older
+    // probe's adoption (its Job); the store-level probe itself still completes and
+    // warms the cache — only the UI write is discarded.
+    var reprobeJob by remember { mutableStateOf<Job?>(null) }
     val applyFailedNote = stringResource(R.string.agentopts_apply_failed)
     val applyBusyNote = stringResource(R.string.agentopts_apply_busy)
     fun applyConfig(option: SessionConfigOption, valueId: String) {
@@ -179,6 +183,34 @@ fun AgentOptionsSheet(
                     if (noteKey == key) {
                         noteText = null
                         noteKey = null
+                    }
+                    // 批v211: a model pick can change OTHER options' choices (CodeBuddy's
+                    // per-model thought_level list: glm-5.3-flash → low/high/max, hy4std
+                    // → high/enabled). Re-probe and swap the rows in: a live session is
+                    // served from its authoritative snapshot, a draft from a per-model
+                    // catalog probe. Silent on failure: the old rows stay usable
+                    // (DispatchForm 批v166 policy).
+                    val modelOptionId = data.configOptions.firstOrNull {
+                        it.id == "model" || it.category == "model" || it.name.equals("Model", ignoreCase = true)
+                    }?.id
+                    if (key == modelOptionId) {
+                        reprobeJob?.cancel()
+                        val probeSeq = applySeq
+                        reprobeJob = viewModel.refreshAgentOptions(force = false) { fresh ->
+                            // Only the latest pick owns the rows: the pick above bumped
+                            // applySeq, so a superseded probe's late result is dropped
+                            // instead of resurrecting an older model's effort list.
+                            if (applySeq != probeSeq) return@refreshAgentOptions
+                            data = fresh
+                            // Adopt the per-model resolution without clobbering in-flight
+                            // applies. Keep the just-picked model only if the fresh catalog
+                            // still offers it — a dropped model must not linger selected.
+                            val stillOffered = fresh.configOptions.firstOrNull {
+                                it.id == "model" || it.category == "model" || it.name.equals("Model", ignoreCase = true)
+                            }?.let { opt -> flattenChoiceValues(opt).any { it.value == outcome.value } } ?: true
+                            currentValues = fresh.initialConfig +
+                                currentValues.filterKeys { it in applying || (it == key && stillOffered) }
+                        }
                     }
                 }
                 OptionApplyOutcome.Busy -> if (latest) {
@@ -237,11 +269,14 @@ fun AgentOptionsSheet(
         // that was made while the probe was in flight.
         val seqAtLoad = applySeq
         viewModel.refreshAgentOptions { fresh ->
+            // Same seq contract as the post-pick re-probe: a pick while this
+            // revalidate was in flight bumped applySeq — the pick's own re-probe
+            // owns the rows now, adopting this stale-seed result would roll the
+            // effort list back to the pre-pick model (批v211 review P1).
+            if (applySeq != seqAtLoad) return@refreshAgentOptions
             data = fresh
-            if (applySeq == seqAtLoad) {
-                currentMode = fresh.initialModeId
-                currentValues = fresh.initialConfig
-            }
+            currentMode = fresh.initialModeId
+            currentValues = fresh.initialConfig
         }.join()
     }
 
