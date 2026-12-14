@@ -136,7 +136,10 @@ fun OutlineAwareMarkdownBody(
     val density = LocalDensity.current
     val viewportPx = remember { mutableStateOf(0) }
     val blockHeights = remember(content) { mutableStateMapOf<Int, Int>() }
-    val blocks = remember(content) { parseMarkdownBlocks(content) }
+    // 批v210: memoized via the bounded LRU — the selection-reset path
+    // (DocPreviewDialog recreates its SelectionContainer on a blank tap) re-runs
+    // this remember, and a full re-parse per tap would jank on long docs.
+    val blocks = remember(content) { MarkdownCache.blocks(content) }
     val entries = remember(blocks) { outlineEntries(blocks) }
     val topPaddingPx = with(density) { 10.dp.toPx().roundToInt() }
     val spacingPx = with(density) { 8.dp.toPx().roundToInt() }

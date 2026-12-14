@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,6 +44,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalTextToolbar
@@ -128,6 +131,15 @@ fun DocPreviewDialog(
     }
     val hasOutline = remember(blocks) { outlineEntries(blocks).isNotEmpty() }
     var outlineOpen by remember { mutableStateOf(false) }
+    // 批v210: Compose foundation keeps a SelectionContainer's selection in an
+    // internal registrar with NO public API to clear it from outside (and a tap
+    // on blank space never clears it either), so a selected doc keeps its
+    // highlight forever and any later touch can re-trigger the toolbar — the
+    // "selection won't go away / card pops up at random" report. The proven
+    // workaround: recreate the container (new registrar = empty selection) by
+    // bumping this key on a blank-area tap; parse cost is absorbed by
+    // MarkdownCache and the scroll position survives via the shared scrollState.
+    var selectionEpoch by remember(state.content) { mutableStateOf(0) }
     val toolbarState = remember { DocSelectionToolbarState() }
     val toolbar = remember { DocTextToolbar(toolbarState) }
     val clipboard = LocalClipboardManager.current
@@ -201,7 +213,19 @@ fun DocPreviewDialog(
                 )
             },
         ) { padding ->
-            Box(Modifier.padding(padding)) {
+            // 批v210: taps that no child consumed (blank space, padding, below
+            // the content) deselect — links/text/handles consume their taps and
+            // don't reach here.
+            Box(
+                Modifier
+                    .padding(padding)
+                    .pointerInput(state.content) {
+                        detectTapGestures {
+                            toolbarState.hide()
+                            selectionEpoch++
+                        }
+                    },
+            ) {
                 // 批v201: PDF/OTHER are IMAGE/escape-hatch bodies — no selection
                 // toolbar, no SelectionContainer (selecting garbage bytes was the
                 // bug being fixed).
@@ -217,6 +241,7 @@ fun DocPreviewDialog(
                     )
 
                     else -> CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+                        key(selectionEpoch) {
                         SelectionContainer(Modifier.fillMaxSize()) {
                             when (state.kind) {
                                 DocPreviewKind.MARKDOWN -> OutlineAwareMarkdownBody(
@@ -246,6 +271,7 @@ fun DocPreviewDialog(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
