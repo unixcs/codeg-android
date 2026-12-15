@@ -33,7 +33,13 @@ import javax.inject.Inject
 /**
  * 批v209: thin bridge so the root composable can observe the process-singleton
  * [OtaPromptController] from composition.
+ *
+ * @HiltViewModel is REQUIRED here, not optional: without it Hilt generates no
+ * factory for this class, hiltViewModel() falls back to the default factory,
+ * which reflectively demands a no-arg constructor — NoSuchMethodException on
+ * the first composition frame, i.e. every cold start (fengx.68–70 闪退根因).
  */
+@HiltViewModel
 class OtaPromptViewModel @Inject constructor(val controller: OtaPromptController) : ViewModel() {
     val prompt = controller.prompt
 }
