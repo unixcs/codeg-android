@@ -130,7 +130,6 @@ import app.codeg.android.core.designsystem.component.LivePulse
 import app.codeg.android.core.designsystem.component.LoadingView
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
 import app.codeg.android.core.designsystem.theme.CodegTheme
-import app.codeg.android.core.model.ContentBlock
 import app.codeg.android.core.model.FeedbackNote
 import app.codeg.android.core.model.resolveContextWindowUsage
 import app.codeg.android.core.model.PlanEntry
@@ -453,20 +452,24 @@ fun SessionDetailScreen(
     // (`optimistic-*` / `user-<conn>-<seq>`) — so once the turn is over the copy would
     // render forever as a ghost user turn below the reply. While the reply streams the
     // copy is the mid-turn parity view and stays (id dedup only); when it ends, copies
-    // whose text content matches a landed USER turn are ghosts and drop out here.
+    // whose text content matches a landed USER turn are ghosts and drop out here. The
+    // shared [userTurnTextSignature] (SessionDetailViewModel.kt) returns null for
+    // image-only turns, which therefore never content-match and rely on the VM's
+    // turn-end clears instead.
     val viewerPending = remember(ui.viewerPendingUserTurns, ui.turns, ui.pendingUserTurns, ui.live) {
         val landedIds = (ui.turns.asSequence() + ui.pendingUserTurns.asSequence()).mapTo(HashSet()) { it.id }
         val landedUserTexts = if (ui.live == null) {
             ui.turns.asSequence()
                 .filter { it.role == TurnRole.USER }
-                .mapTo(HashSet()) { userTurnTextSignature(it.blocks) }
+                .mapNotNullTo(HashSet()) { userTurnTextSignature(it.blocks) }
         } else {
             emptySet()
         }
         ui.viewerPendingUserTurns.filter { copy ->
             if (copy.id in landedIds) return@filter false
             if (ui.live != null) return@filter true
-            userTurnTextSignature(copy.blocks) !in landedUserTexts
+            val sig = userTurnTextSignature(copy.blocks)
+            sig == null || sig !in landedUserTexts
         }
     }
     val persistedNodes = remember(ui.turns, ui.pendingUserTurns, viewerPending, ui.agent, hideReattachDup) {
@@ -1874,14 +1877,3 @@ private fun ContextChip(
         }
     }
 }
-
-/** Concatenated text of a turn's [ContentBlock.Text] blocks — the content signature a
- *  viewer copy of an in-flight prompt is matched against once the turn is over (see
- *  the [viewerPending] composition above: broadcast message ids and persisted turn
- *  ids live in different namespaces, so the ghost dedup must fall back to content). */
-private fun userTurnTextSignature(blocks: List<ContentBlock>): String =
-    buildString {
-        for (block in blocks) {
-            if (block is ContentBlock.Text) append(block.text)
-        }
-    }.trim()

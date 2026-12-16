@@ -1586,17 +1586,40 @@ class SessionDetailViewModel @Inject constructor(
                 // the whole turn (fork servers emit no `prompting` event, so the heal
                 // rides here — strictly after initialize wrote the flags).
                 _ui.update { prev ->
+                    // Replay guard (审查 R1): once a turn has fully ended (no live turn,
+                    // nothing in flight), a `user_message` whose content already matches
+                    // a landed USER turn is a replayed or severely delayed echo —
+                    // reconnect since_seq replays and cross-client echoes can arrive
+                    // after the turn-end reconcile cleared the viewer copies, and
+                    // planting it again would resurrect the ghost the dedup just
+                    // retired. A fresh prompt never matches (the server records it
+                    // into the transcript only after broadcasting), so it still plants
+                    // and streams normally. Image-only echoes (null signature) always
+                    // plant — they are retired by the turn-end clears instead. The
+                    // notes side effects below stay unconditional: a replayed echo is
+                    // not a new turn opener, but skipping them must never re-attach
+                    // stale steering notes to the next real turn either.
+                    val replayEcho = prev.live == null && !prev.isInFlight && run {
+                        val sig = userTurnTextSignature(viewerUserBlocks(event.blocks))
+                        sig != null && prev.turns.asSequence()
+                            .filter { it.role == TurnRole.USER }
+                            .any { userTurnTextSignature(it.blocks) == sig }
+                    }
                     prev.copy(
                         steeredNotes = emptyList(),
                         noteTurnOpen = true,
                         // The event carries the prompt content (any client's send, incl.
                         // another device's): mirror it as a viewer turn like the official
                         // web client does, sender-guarded and deduped by id.
-                        viewerPendingUserTurns = mergeViewerUserTurn(
-                            prev.viewerPendingUserTurns,
-                            PendingUserMessageSnapshot(event.messageId, event.blocks),
-                            senderInFlight = prev.pendingUserTurns.isNotEmpty(),
-                        ),
+                        viewerPendingUserTurns = if (replayEcho) {
+                            prev.viewerPendingUserTurns
+                        } else {
+                            mergeViewerUserTurn(
+                                prev.viewerPendingUserTurns,
+                                PendingUserMessageSnapshot(event.messageId, event.blocks),
+                                senderInFlight = prev.pendingUserTurns.isNotEmpty(),
+                            )
+                        },
                     )
                 }
                 connectionId?.takeIf { !_ui.value.steeringAvailable }?.let(::syncSteeringChannel)
@@ -4798,6 +4821,48 @@ class SessionDetailViewModel @Inject constructor(
     // endregion
 }
 
+/** Wire user-message blocks → transcript content blocks (text kept non-blank, images
+ *  passed through, unknown dropped) — shared by [mergeViewerUserTurn] and the replay
+ *  guard in [SessionDetailViewModel.applyEvent] so both see identical content. */
+internal fun viewerUserBlocks(blocks: List<UserMessageBlock>): List<ContentBlock> =
+    blocks.mapNotNull { block ->
+        when (block) {
+            is UserMessageBlock.Text ->
+                block.text.takeIf { it.isNotBlank() }?.let { ContentBlock.Text(it) }
+            is UserMessageBlock.Image -> ContentBlock.Image(block.image)
+            UserMessageBlock.Unknown -> null
+        }
+    }
+
+/**
+ * Content signature of a user turn — the dedup key shared by the VM (`user_message`
+ * replay guard below, [mergeViewerUserTurn] callers) and the composition filter in
+ * SessionDetailScreen. Broadcast message ids (`optimistic-*` / `user-<conn>-<seq>`)
+ * and persisted transcript ids (`turn-N`, parser-assigned) live in different
+ * namespaces, so content is the only cross-check available. Block-type markers and
+ * NUL separators keep `"ab"+"c"` distinct from `"a"+"bc"`; a turn with no text
+ * (image-only) signs as null, and null never matches anything — image-only prompts
+ * are never content-retired, so two different image-only prompts can't kill each
+ * other.
+ */
+internal fun userTurnTextSignature(blocks: List<ContentBlock>): String? {
+    var hasText = false
+    val sig = buildString {
+        for (block in blocks) {
+            when (block) {
+                is ContentBlock.Text -> {
+                    append("T\u0000")
+                    append(block.text.trim())
+                    hasText = true
+                }
+                is ContentBlock.Image, is ContentBlock.ImageGeneration -> append("I\u0000")
+                else -> Unit
+            }
+        }
+    }
+    return sig.takeIf { hasText }
+}
+
 /**
  * Pure merge for the cross-client viewer user turn (official parity): synthesize a
  * [MessageTurn] from the snapshot's `pending_user_message` (or an arriving
@@ -4818,14 +4883,7 @@ internal fun mergeViewerUserTurn(
 ): List<MessageTurn> {
     if (pending == null || pending.messageId.isBlank() || senderInFlight) return existing
     if (existing.any { it.id == pending.messageId }) return existing
-    val blocks = pending.blocks.mapNotNull { block ->
-        when (block) {
-            is UserMessageBlock.Text ->
-                block.text.takeIf { it.isNotBlank() }?.let { ContentBlock.Text(it) }
-            is UserMessageBlock.Image -> ContentBlock.Image(block.image)
-            UserMessageBlock.Unknown -> null
-        }
-    }
+    val blocks = viewerUserBlocks(pending.blocks)
     if (blocks.isEmpty()) return existing
     return existing + MessageTurn(
         id = pending.messageId,

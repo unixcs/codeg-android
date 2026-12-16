@@ -80,11 +80,14 @@ fun TappableMarkdownText(
                 if (offset < 0 || offset > text.length) return@awaitEachGesture
                 val url = text.getStringAnnotations(URL_TAG, offset, offset).firstOrNull()
                 if (url != null) {
+                    // Consumed regardless of dispatch outcome: a resolved link tap never
+                    // bubbles, even when openUrlExternally finds no handler for the
+                    // scheme (non-http(s) or no browser — the label stays tinted but
+                    // inert, same as the old detectTapGestures behavior).
                     up.consume()
                     if (onOpenUrl != null) {
                         onOpenUrl(url.item)
                     } else {
-                        // Non-http(s) scheme or no browser — the label stays tinted but inert.
                         openUrlExternally(context, url.item)
                     }
                     return@awaitEachGesture
