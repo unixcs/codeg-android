@@ -297,6 +297,15 @@ class SessionDetailViewModel @Inject constructor(
      *  evaporating ([requeueUnreadPullNotes]). Native (delivered) notes never enter:
      *  the adapter consumed them the moment the submit returned. */
     private val myPendingPullNotes = mutableMapOf<String, String>()
+    /** Bounded seen-set of `user_message` broadcast ids (审查 R2 replay guard): an id
+     *  arriving twice is the same broadcast delivered twice (reconnect since_seq
+     *  replay, duplicated frame) — re-planting it after the turn-end reconcile
+     *  cleared the viewer copies would resurrect the ghost below the reply. Content
+     *  signatures can't distinguish a replay from a fresh identical prompt ("继续"
+     *  again), so id equality is the guard. Insertion-ordered; oldest evicted past
+     *  the 128-entry cap. Accessed only from the serial event stream, same
+     *  threading discipline as [myPendingPullNotes]. */
+    private val seenUserMessageIds = LinkedHashSet<String>()
     /** One composer-note submit at a time ([sendSteerNote]) — a second tap while the
      *  first is on the wire would double-send the note the moment both land. */
     private var steerSubmitInFlight = false
@@ -1585,42 +1594,38 @@ class SessionDetailViewModel @Inject constructor(
                 // first turn latches "no channel" at attach and would stay bolt-less for
                 // the whole turn (fork servers emit no `prompting` event, so the heal
                 // rides here — strictly after initialize wrote the flags).
-                _ui.update { prev ->
-                    // Replay guard (审查 R1): once a turn has fully ended (no live turn,
-                    // nothing in flight), a `user_message` whose content already matches
-                    // a landed USER turn is a replayed or severely delayed echo —
-                    // reconnect since_seq replays and cross-client echoes can arrive
-                    // after the turn-end reconcile cleared the viewer copies, and
-                    // planting it again would resurrect the ghost the dedup just
-                    // retired. A fresh prompt never matches (the server records it
-                    // into the transcript only after broadcasting), so it still plants
-                    // and streams normally. Image-only echoes (null signature) always
-                    // plant — they are retired by the turn-end clears instead. The
-                    // notes side effects below stay unconditional: a replayed echo is
-                    // not a new turn opener, but skipping them must never re-attach
-                    // stale steering notes to the next real turn either.
-                    val replayEcho = prev.live == null && !prev.isInFlight && run {
-                        val sig = userTurnTextSignature(viewerUserBlocks(event.blocks))
-                        sig != null && prev.turns.asSequence()
-                            .filter { it.role == TurnRole.USER }
-                            .any { userTurnTextSignature(it.blocks) == sig }
-                    }
-                    prev.copy(
-                        steeredNotes = emptyList(),
-                        noteTurnOpen = true,
-                        // The event carries the prompt content (any client's send, incl.
-                        // another device's): mirror it as a viewer turn like the official
-                        // web client does, sender-guarded and deduped by id.
-                        viewerPendingUserTurns = if (replayEcho) {
-                            prev.viewerPendingUserTurns
-                        } else {
-                            mergeViewerUserTurn(
+                // Replay guard (审查 R2): record every arriving messageId in a bounded
+                // seen-set and skip anything already seen. A repeated id is the same
+                // broadcast delivered twice — reconnect since_seq replay or a duplicated
+                // frame — and re-planting it after the turn-end reconcile cleared the
+                // viewer copies would resurrect the ghost the dedup just retired. Id
+                // equality is precise: a fresh prompt with identical text ("继续" again)
+                // carries a NEW id and must still plant, so no content matching here.
+                // The state update below (steer-note reset + viewer merge) is skipped
+                // for replays too — a replayed echo is not a turn opener and must not
+                // touch the current turn's note state. Image-only echoes plant like
+                // any other and are retired by the turn-end clears; their replays are
+                // blocked by the seen-set as well.
+                val replayEcho = event.messageId in seenUserMessageIds
+                seenUserMessageIds.add(event.messageId)
+                while (seenUserMessageIds.size > 128) {
+                    seenUserMessageIds.remove(seenUserMessageIds.first())
+                }
+                if (!replayEcho) {
+                    _ui.update { prev ->
+                        prev.copy(
+                            steeredNotes = emptyList(),
+                            noteTurnOpen = true,
+                            // The event carries the prompt content (any client's send, incl.
+                            // another device's): mirror it as a viewer turn like the official
+                            // web client does, sender-guarded and deduped by id.
+                            viewerPendingUserTurns = mergeViewerUserTurn(
                                 prev.viewerPendingUserTurns,
                                 PendingUserMessageSnapshot(event.messageId, event.blocks),
                                 senderInFlight = prev.pendingUserTurns.isNotEmpty(),
-                            )
-                        },
-                    )
+                            ),
+                        )
+                    }
                 }
                 connectionId?.takeIf { !_ui.value.steeringAvailable }?.let(::syncSteeringChannel)
             }

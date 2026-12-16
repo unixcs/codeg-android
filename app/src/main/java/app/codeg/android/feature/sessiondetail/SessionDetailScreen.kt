@@ -456,7 +456,15 @@ fun SessionDetailScreen(
     // shared [userTurnTextSignature] (SessionDetailViewModel.kt) returns null for
     // image-only turns, which therefore never content-match and rely on the VM's
     // turn-end clears instead.
-    val viewerPending = remember(ui.viewerPendingUserTurns, ui.turns, ui.pendingUserTurns, ui.live) {
+    // Keyed on the live/not-live transition, not the LiveTurnState instance (审查 R2):
+    // a data-class live copy is emitted every stream tick, and keying on it would
+    // re-run this filter at streaming frequency — and cascade into buildPersisted and
+    // the nav-entry rebuild below. The filter result only changes when a copy is
+    // planted/retired (viewerPendingUserTurns) or the transcript moves (turns /
+    // pendingUserTurns) or the turn ends (liveActive flips, switching id-only dedup
+    // into content dedup), so the boolean key is semantically equivalent.
+    val liveActive = ui.live != null
+    val viewerPending = remember(ui.viewerPendingUserTurns, ui.turns, ui.pendingUserTurns, liveActive) {
         val landedIds = (ui.turns.asSequence() + ui.pendingUserTurns.asSequence()).mapTo(HashSet()) { it.id }
         val landedUserTexts = if (ui.live == null) {
             ui.turns.asSequence()

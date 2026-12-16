@@ -72,7 +72,7 @@ fun TappableMarkdownText(
         onTextLayout = { layoutResult = it },
         modifier = modifier.pointerInput(text) {
             awaitEachGesture {
-                val down = awaitFirstDown()
+                awaitFirstDown()
                 val up = waitForUpOrCancellation()
                 if (up == null) return@awaitEachGesture
                 val layout = layoutResult ?: return@awaitEachGesture
