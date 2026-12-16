@@ -28,7 +28,8 @@ class ContextWindowTest {
         assertEquals(500_000, inferContextWindowMaxTokens("grok-4.5"))
         assertEquals(256_000, inferContextWindowMaxTokens("grok-code-fast-1"))
         assertEquals(258_000, inferContextWindowMaxTokens("gpt-5.2"))
-        assertEquals(200_000, inferContextWindowMaxTokens("GLM-5.3-Flash"))
+        assertEquals(1_000_000, inferContextWindowMaxTokens("GLM-5.3-Flash"))
+        assertEquals(200_000, inferContextWindowMaxTokens("GLM-5.1"))
         assertEquals(128_000, inferContextWindowMaxTokens("glm-4.5"))
     }
 

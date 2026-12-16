@@ -75,7 +75,13 @@ fun inferContextWindowMaxTokens(model: String?): Int? {
             normalized.contains("fast") && !normalized.contains("composer") -> 2_000_000
             else -> 256_000
         }
-        // Zhipu: GLM-4.5 lane 128K, GLM-4.6 and GLM-5 lane 200K.
+        // Zhipu: GLM-4.5 lane 128K, GLM-4.6 / GLM-5.0-5.2 lane 200K,
+        // GLM-5.3+ lane 1M — CodeBuddy's account catalog (local_storage entry,
+        // maxInputTokens 1_000_000) and the CLI's built-in zai / zai-coding-cn
+        // entries both publish 1M for glm-5.3 / GLM-5.3-Flash (verified 2026-12;
+        // the old glm-5→200K lane made the gauge flap 200K↔1M between frames
+        // without and with a real usage_update.size).
+        normalized.startsWith("glm-5.3") -> 1_000_000
         normalized.startsWith("glm") ->
             if (normalized.startsWith("glm-5") || normalized.contains("4.6")) 200_000 else 128_000
         // Tencent Hunyuan (CodeBuddy's "Hy3"): the family's API window is 256K.
