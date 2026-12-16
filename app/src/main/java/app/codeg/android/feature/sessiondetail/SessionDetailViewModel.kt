@@ -2204,6 +2204,12 @@ class SessionDetailViewModel @Inject constructor(
                         _ui.update {
                             it.copy(
                                 pendingUserTurns = emptyList(),
+                                // The tail will be refetched by reloadTailWindow() below;
+                                // any viewer copy of the finished turn's prompt is a ghost
+                                // by then (its broadcast id never matches a persisted
+                                // `turn-N` id), so drop it instead of letting the reload
+                                // race leave it on screen.
+                                viewerPendingUserTurns = emptyList(),
                                 live = null,
                                 liveFromReattach = false,
                                 isInFlight = false,
@@ -2240,6 +2246,10 @@ class SessionDetailViewModel @Inject constructor(
                             sessionStats = detail.sessionStats ?: it.sessionStats,
                             summary = detail.summary,
                             pendingUserTurns = emptyList(),
+                            // The adopted transcript now holds the real user turn; any
+                            // viewer copy of it is a ghost (id namespaces never match —
+                            // see the composition dedup note in SessionDetailScreen).
+                            viewerPendingUserTurns = emptyList(),
                             live = null,
                             liveFromReattach = false,
                             isInFlight = false,
@@ -2298,6 +2308,10 @@ class SessionDetailViewModel @Inject constructor(
             state.copy(
                 turns = folded,
                 pendingUserTurns = emptyList(),
+                // Nothing landed from the server (reconcile exhausted): the viewer copy
+                // would never dedup against a transcript that never arrived, so drop it
+                // here instead of leaving a ghost user turn below the folded reply.
+                viewerPendingUserTurns = emptyList(),
                 live = null,
                 liveFromReattach = false,
                 isInFlight = false,

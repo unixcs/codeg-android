@@ -134,6 +134,7 @@ import app.codeg.android.core.model.ContentBlock
 import app.codeg.android.core.model.FeedbackNote
 import app.codeg.android.core.model.resolveContextWindowUsage
 import app.codeg.android.core.model.PlanEntry
+import app.codeg.android.core.model.TurnRole
 import app.codeg.android.feature.handoff.HandoffSheet
 import app.codeg.android.feature.handoff.HandoffViewModel
 import app.codeg.android.feature.sessions.AddToProjectSheet
@@ -446,12 +447,27 @@ fun SessionDetailScreen(
     // hide the partial copy the server persists into `turns` to avoid a doubled reply.
     val hideReattachDup = ui.liveFromReattach && ui.live != null
     // Cross-client viewer copies of the in-flight user prompt (attach-mid-turn mirror,
-    // official parity): keep only those the transcript hasn't landed yet — the server
-    // persists the prompt under the same turn id, so once the turn-end refetch delivers
-    // the real turn the copy drops out here with no VM-side lifecycle.
-    val viewerPending = remember(ui.viewerPendingUserTurns, ui.turns, ui.pendingUserTurns) {
+    // official parity): keep only those the transcript hasn't landed yet. Id dedup alone
+    // can never retire a copy — the server persists the prompt under its transcript id
+    // (`turn-N`, parser-assigned) while the copy carries the broadcast message id
+    // (`optimistic-*` / `user-<conn>-<seq>`) — so once the turn is over the copy would
+    // render forever as a ghost user turn below the reply. While the reply streams the
+    // copy is the mid-turn parity view and stays (id dedup only); when it ends, copies
+    // whose text content matches a landed USER turn are ghosts and drop out here.
+    val viewerPending = remember(ui.viewerPendingUserTurns, ui.turns, ui.pendingUserTurns, ui.live) {
         val landedIds = (ui.turns.asSequence() + ui.pendingUserTurns.asSequence()).mapTo(HashSet()) { it.id }
-        ui.viewerPendingUserTurns.filter { it.id !in landedIds }
+        val landedUserTexts = if (ui.live == null) {
+            ui.turns.asSequence()
+                .filter { it.role == TurnRole.USER }
+                .mapTo(HashSet()) { userTurnTextSignature(it.blocks) }
+        } else {
+            emptySet()
+        }
+        ui.viewerPendingUserTurns.filter { copy ->
+            if (copy.id in landedIds) return@filter false
+            if (ui.live != null) return@filter true
+            userTurnTextSignature(copy.blocks) !in landedUserTexts
+        }
     }
     val persistedNodes = remember(ui.turns, ui.pendingUserTurns, viewerPending, ui.agent, hideReattachDup) {
         TranscriptTimeline.buildPersisted(ui.turns, ui.pendingUserTurns + viewerPending, ui.agent, hideReattachDup)
@@ -1858,3 +1874,14 @@ private fun ContextChip(
         }
     }
 }
+
+/** Concatenated text of a turn's [ContentBlock.Text] blocks — the content signature a
+ *  viewer copy of an in-flight prompt is matched against once the turn is over (see
+ *  the [viewerPending] composition above: broadcast message ids and persisted turn
+ *  ids live in different namespaces, so the ghost dedup must fall back to content). */
+private fun userTurnTextSignature(blocks: List<ContentBlock>): String =
+    buildString {
+        for (block in blocks) {
+            if (block is ContentBlock.Text) append(block.text)
+        }
+    }.trim()
