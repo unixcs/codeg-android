@@ -29,3 +29,6 @@ service-account*.json
 # Release signing — local only, never commit
 /codeg-release.jks
 /keystore.properties
+
+# Locally downloaded field-test APKs (CI artifacts, never commit)
+/apk/
