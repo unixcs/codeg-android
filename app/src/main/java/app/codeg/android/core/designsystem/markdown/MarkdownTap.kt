@@ -3,7 +3,9 @@ package app.codeg.android.core.designsystem.markdown
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -40,7 +42,14 @@ val LocalPathOpener = compositionLocalOf<((path: String) -> Unit)?> { null }
  * - `pointerInput(text)` restarts with the text so a new layout pairs with new strings
  *   (streaming rebuilds included); the tap reads the CURRENT layout, so there is no
  *   stale-TextLayoutResult problem by construction;
- * - detectTapGestures consumes only clean taps — vertical list scrolling is never hijacked.
+ * - the tap watcher below consumes ONLY a tap that actually resolves to a URL / openable
+ *   path — a plain tap on prose or on the blank space inside the text's (full-width)
+ *   bounds stays unconsumed and bubbles to the host. That is what makes 批v210's
+ *   blank-tap deselection work in DocPreviewDialog: the old `detectTapGestures` consumed
+ *   every tap within the paragraph bounds, so "tap blank space to deselect" never
+ *   received anything except the 8dp seams between blocks. Scroll and long-press
+ *   (selection start) are unaffected: `waitForUpOrCancellation` returns null when the
+ *   gesture turns into a scroll or the down was consumed by the selection handler.
  */
 @Composable
 fun TappableMarkdownText(
@@ -62,21 +71,31 @@ fun TappableMarkdownText(
         overflow = overflow,
         onTextLayout = { layoutResult = it },
         modifier = modifier.pointerInput(text) {
-            detectTapGestures { pos ->
-                val layout = layoutResult ?: return@detectTapGestures
-                val offset = layout.getOffsetForPosition(pos)
-                if (offset > text.length) return@detectTapGestures
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val up = waitForUpOrCancellation()
+                if (up == null) return@awaitEachGesture
+                val layout = layoutResult ?: return@awaitEachGesture
+                val offset = layout.getOffsetForPosition(up.position)
+                if (offset < 0 || offset > text.length) return@awaitEachGesture
                 val url = text.getStringAnnotations(URL_TAG, offset, offset).firstOrNull()
                 if (url != null) {
+                    up.consume()
                     if (onOpenUrl != null) {
                         onOpenUrl(url.item)
-                    } else if (!openUrlExternally(context, url.item)) {
+                    } else {
                         // Non-http(s) scheme or no browser — the label stays tinted but inert.
+                        openUrlExternally(context, url.item)
                     }
-                    return@detectTapGestures
+                    return@awaitEachGesture
                 }
                 val path = text.getStringAnnotations(PATH_TAG, offset, offset).firstOrNull()
-                if (path != null) pathOpener?.invoke(path.item)
+                if (path != null && pathOpener != null) {
+                    up.consume()
+                    pathOpener.invoke(path.item)
+                }
+                // No annotation under the tap: leave the event unconsumed — the host's
+                // blank-tap handler (hide selection toolbar, clear the selection) gets it.
             }
         },
     )
