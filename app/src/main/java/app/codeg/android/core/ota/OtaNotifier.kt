@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
-import androidx.core.content.pm.PendingIntentCompat
 import app.codeg.android.MainActivity
 import app.codeg.android.R
 import app.codeg.android.core.common.LocaleManager
@@ -190,7 +189,7 @@ class OtaNotifier @Inject constructor(
                 context,
                 CONFIRM_PI_REQ,
                 confirm,
-                PendingIntentCompat.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val title = localized.getString(R.string.ota_notif_confirm_title)
             val text = localized.getString(R.string.ota_notif_confirm_text)
@@ -198,7 +197,7 @@ class OtaNotifier @Inject constructor(
                 .setContentIntent(pi)
                 .setFullScreenIntent(pi, true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_PROMPT)
+                .setCategory(NotificationCompat.CATEGORY_SYSTEM)
                 .build()
             runCatching { manager(context).notify(staticResultId.incrementAndGet(), notification) }
         }
