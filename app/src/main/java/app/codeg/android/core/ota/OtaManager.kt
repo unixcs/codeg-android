@@ -3,7 +3,7 @@ package app.codeg.android.core.ota
 import android.content.Context
 import android.content.Intent
 import app.codeg.android.BuildConfig
-import app.codeg.android.core.data.AppSettingsStore
+import app.codeg.android.core.datastore.AppSettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -218,8 +218,13 @@ class OtaManager @Inject constructor(
     private fun onOutcome(outcome: OtaInstallOutcome, installId: Long) {
         if (installId != _routeState.value.installId) return
         when (outcome) {
-            OtaInstallOutcome.PendingUserAction ->
+            OtaInstallOutcome.PendingUserAction -> {
                 _routeState.value = _routeState.value.copy(phase = OtaInstallPhase.AwaitingConfirm)
+                // 用户正在弹窗前犹豫是正常流程，不能在 90s 后误报「安装失败」。
+                // 先结束首轮监控，再给一段更长的确认等待窗口。
+                pendingOutcomes[installId]?.complete(OtaInstallOutcome.PendingUserAction)
+                monitorInstall(installId, _routeState.value.baselineVersionCode, 300_000)
+            }
             OtaInstallOutcome.Success -> {
                 _routeState.value = _routeState.value.copy(phase = OtaInstallPhase.Installed)
                 pendingOutcomes[installId]?.complete(outcome)
@@ -248,10 +253,12 @@ class OtaManager @Inject constructor(
      * 超时若版本确实涨了（同进程场景）按成功处理；否则发一条可见的失败通知，
      * 让静默失败绝不可见——UI 的 Unknown 状态提供重试入口。
      */
-    private fun monitorInstall(installId: Long, baseline: Long) {
+    private fun monitorInstall(installId: Long, baseline: Long, timeoutMs: Long = 90_000) {
+        // 同步装填，保证紧随其后的终态能完成到当前 deferred（无竞态空窗）。
+        val deferred = CompletableDeferred<OtaInstallOutcome>()
+        pendingOutcomes[installId] = deferred
         appScope.launch {
-            val deferred = pendingOutcomes.getOrPut(installId) { CompletableDeferred() }
-            val outcome = withTimeoutOrNull(90_000) { deferred.await() }
+            val outcome = withTimeoutOrNull(timeoutMs) { deferred.await() }
             if (outcome == null && installId == _routeState.value.installId) {
                 if (OtaInstallPolicy.shouldNotify(baseline, currentVersionCode())) {
                     _routeState.value = _routeState.value.copy(phase = OtaInstallPhase.Installed)

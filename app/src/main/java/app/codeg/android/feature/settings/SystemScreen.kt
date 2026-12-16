@@ -109,7 +109,7 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                                 PillButton(
                                     label = stringResource(if (ui.otaCanInstall) R.string.ota_download_install else R.string.ota_grant_install),
                                     loading = false,
-                                    onClick = viewModel::downloadAndInstall,
+                                    onClick = if (ui.otaCanInstall) viewModel::downloadAndInstall else viewModel::openGrantSettings,
                                 )
                                 if (!ui.otaCanInstall) Text(stringResource(R.string.ota_grant_needed), fontSize = 12.sp, color = colors.textTertiary)
                             }

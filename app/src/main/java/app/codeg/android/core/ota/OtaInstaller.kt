@@ -92,7 +92,9 @@ object OtaInstaller {
             }
         } catch (e: SecurityException) {
             runCatching { packageInstaller.abandonSession(sessionId) }
-            throw OtaException("install grant missing")
+            // 授权检查也可能落在 openSession/commit 而非 createSession——必须保留
+            // GRANT 类型，否则 UI 的「去授权安装」按钮消失（对抗审查发现）。
+            throw OtaException(OtaErrorKind.GRANT, "install grant missing")
         } catch (e: Exception) {
             runCatching { packageInstaller.abandonSession(sessionId) }
             throw OtaException("install failed: ${e.message}")
