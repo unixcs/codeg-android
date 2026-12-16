@@ -499,6 +499,16 @@
     <string name="ota_err_grant">需要先授权「安装未知应用」，已为你打开系统设置。</string>
     <string name="ota_err_install">安装提交失败。</string>
     <string name="ota_err_unknown">更新出错。</string>
+    <!-- 批v214 OTA 静默安装 -->
+    <string name="notif_channel_install_confirm">安装确认</string>
+    <string name="notif_channel_install_confirm_desc">提示你确认待安装的应用更新</string>
+    <string name="ota_notif_confirm_title">确认更新</string>
+    <string name="ota_notif_confirm_text">点按确认安装新版本</string>
+    <string name="ota_submitted_silent">正在后台静默安装，无需操作。</string>
+    <string name="ota_submitted_session">已提交安装，请在通知中确认。</string>
+    <string name="ota_submitted_system">已提交安装，请在系统安装器中确认。</string>
+    <string name="ota_retry_install">重试安装</string>
+    <string name="ota_install_check_manually">若没有反应，请手动重试。</string>
 
     <!-- ===== Settings · Model Providers ===== -->
     <string name="providers_empty_title">暂无服务商</string>

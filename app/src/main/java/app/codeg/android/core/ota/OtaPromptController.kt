@@ -1,6 +1,7 @@
 package app.codeg.android.core.ota
 
 import app.codeg.android.di.ApplicationScope
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -26,7 +27,8 @@ sealed interface OtaPromptPhase {
     data object Confirm : OtaPromptPhase
     data class Downloading(val written: Long, val total: Long?) : OtaPromptPhase
     data object Verifying : OtaPromptPhase
-    data object Submitted : OtaPromptPhase
+    /** route 决定提示文案（静默/确认通知/系统安装器）。 */
+    data class Submitted(val route: OtaInstallRoute) : OtaPromptPhase
     data class Failed(val kind: OtaErrorKind, val detail: String?) : OtaPromptPhase
 }
 
@@ -42,6 +44,32 @@ class OtaPromptController @Inject constructor(
     val prompt: StateFlow<OtaPrompt?> = _prompt.asStateFlow()
 
     private var job: Job? = null
+
+    init {
+        // 批v214: 安装终态由共享 OtaManager 发出，弹窗跟随收口，杜绝 Submitted 死胡同。
+        appScope.launch {
+            otaManager.routeState
+                .distinctUntilChanged { a, b ->
+                    a.installId == b.installId && a.phase == b.phase
+                }
+                .collect { state ->
+                    val prompt = _prompt.value ?: return@collect
+                    if (state.installId < 0) return@collect
+                    // 只处理已进入 Submitted 的本次安装；下载阶段的迟到事件忽略。
+                    if (prompt.phase !is OtaPromptPhase.Submitted) return@collect
+                    when (state.phase) {
+                        OtaInstallPhase.Installed -> _prompt.value = null
+                        OtaInstallPhase.Failed ->
+                            update(prompt.release, OtaPromptPhase.Failed(OtaErrorKind.INSTALL, state.message))
+                        OtaInstallPhase.Unknown ->
+                            update(prompt.release, OtaPromptPhase.Failed(OtaErrorKind.INSTALL, null))
+                        OtaInstallPhase.AwaitingConfirm ->
+                            update(prompt.release, OtaPromptPhase.Submitted(state.route ?: OtaInstallRoute.SESSION))
+                        else -> Unit
+                    }
+                }
+        }
+    }
 
     /** Pop the dialog for [release] (restarts the flow if one was running). */
     fun show(release: OtaRelease) {
@@ -70,21 +98,19 @@ class OtaPromptController @Inject constructor(
     /** 「立即更新」/「重试」— full pipeline in-place with progress in the dialog. */
     fun confirm() {
         val release = _prompt.value?.release ?: return
-        if (!otaManager.canInstall) {
-            otaManager.openUnknownSourceSettings()
-            _prompt.value = OtaPrompt(release, OtaPromptPhase.Failed(OtaErrorKind.GRANT, null))
-            return
-        }
         job?.cancel()
         job = appScope.launch {
             update(release, OtaPromptPhase.Downloading(0, release.sizeBytes.takeIf { it > 0 }))
             try {
-                val apk = otaManager.downloadUpdate(release) { written, total ->
+                val route = otaManager.installRelease(release) { written, total ->
                     update(release, OtaPromptPhase.Downloading(written, total))
                 }
-                update(release, OtaPromptPhase.Verifying)
-                otaManager.install(apk)
-                update(release, OtaPromptPhase.Submitted)
+                // 安装可能比 suspend 返回更快结束；先消费已到达的终态，再落 Submitted。
+                when (otaManager.routeState.value.phase) {
+                    OtaInstallPhase.Installed -> _prompt.value = null
+                    OtaInstallPhase.Failed -> update(release, OtaPromptPhase.Failed(OtaErrorKind.INSTALL, otaManager.routeState.value.message))
+                    else -> update(release, OtaPromptPhase.Submitted(route))
+                }
             } catch (e: CancellationException) {
                 _prompt.value = null
                 throw e

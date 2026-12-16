@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.codeg.android.R
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.ota.OtaErrorKind
+import app.codeg.android.core.ota.OtaInstallRoute
 import app.codeg.android.core.ota.OtaModels
 import app.codeg.android.core.ota.OtaPrompt
 import app.codeg.android.core.ota.OtaPromptController
@@ -112,6 +113,12 @@ fun OtaUpdateDialog(vm: OtaPromptViewModel = hiltViewModel()) {
     )
 }
 
+private fun submittedText(route: OtaInstallRoute): Int = when (route) {
+    OtaInstallRoute.SILENT_THIRD_PARTY -> R.string.ota_submitted_silent
+    OtaInstallRoute.SESSION -> R.string.ota_submitted_session
+    OtaInstallRoute.SYSTEM -> R.string.ota_submitted_system
+}
+
 @Composable
 private fun PromptBody(p: OtaPrompt) {
     val colors = CodegTheme.colors
@@ -139,7 +146,7 @@ private fun PromptBody(p: OtaPrompt) {
                 }
             }
             is OtaPromptPhase.Verifying -> Text(stringResource(R.string.ota_prompt_verifying), fontSize = 13.sp, color = colors.textSecondary)
-            is OtaPromptPhase.Submitted -> Text(stringResource(R.string.ota_prompt_submitted), fontSize = 13.sp, color = colors.accent)
+            is OtaPromptPhase.Submitted -> Text(stringResource(submittedText(phase.route)), fontSize = 13.sp, color = colors.accent)
             is OtaPromptPhase.Failed -> {
                 Text(stringResource(phase.kind.messageRes()), fontSize = 13.sp, color = colors.danger)
                 phase.detail?.takeIf { it.isNotBlank() }?.let {

@@ -499,6 +499,16 @@
     <string name="ota_err_grant">Needs the install-unknown-apps grant — opened system settings.</string>
     <string name="ota_err_install">Couldn\'t submit the install.</string>
     <string name="ota_err_unknown">Update failed.</string>
+    <!-- 批v214 OTA 静默安装 -->
+    <string name="notif_channel_install_confirm">Install confirmation</string>
+    <string name="notif_channel_install_confirm_desc">Prompts you to confirm a pending app update</string>
+    <string name="ota_notif_confirm_title">Confirm update</string>
+    <string name="ota_notif_confirm_text">Tap to confirm installing the new version</string>
+    <string name="ota_submitted_silent">Installing silently in the background — no action needed.</string>
+    <string name="ota_submitted_session">Install submitted — confirm it in the notification.</string>
+    <string name="ota_submitted_system">Install submitted — confirm it in the system installer.</string>
+    <string name="ota_retry_install">Retry install</string>
+    <string name="ota_install_check_manually">If nothing happened, retry manually.</string>
 
     <!-- ===== Settings · Model Providers ===== -->
     <string name="providers_empty_title">No providers</string>

@@ -150,4 +150,46 @@ class OtaModelsTest {
             OtaModels.sha256Hex(ByteArray(0)),
         )
     }
+
+    // ── 批v214: install route selection (pure) ────────────────────────────
+
+    @org.junit.Test
+    fun silentRouteOnlyWhenLionAndShizukuPresent() {
+        org.junit.Assert.assertEquals(
+            OtaInstallRoute.SILENT_THIRD_PARTY,
+            OtaInstallPolicy.select(
+                installLionPresent = true,
+                shizukuPresent = true,
+                notificationsEnabled = false,
+            ),
+        )
+        // 安装狮在但 Shizuku 不在 → 不能静默（否则失败不可见）。
+        org.junit.Assert.assertEquals(
+            OtaInstallRoute.SESSION,
+            OtaInstallPolicy.select(
+                installLionPresent = true,
+                shizukuPresent = false,
+                notificationsEnabled = true,
+            ),
+        )
+    }
+
+    @org.junit.Test
+    fun fallbackRouteRespectsNotificationPermission() {
+        org.junit.Assert.assertEquals(
+            OtaInstallRoute.SESSION,
+            OtaInstallPolicy.select(false, false, notificationsEnabled = true),
+        )
+        org.junit.Assert.assertEquals(
+            OtaInstallRoute.SYSTEM,
+            OtaInstallPolicy.select(false, false, notificationsEnabled = false),
+        )
+    }
+
+    @org.junit.Test
+    fun shouldNotifyRequiresRealVersionBump() {
+        org.junit.Assert.assertFalse(OtaInstallPolicy.shouldNotify(122L, 122L))
+        org.junit.Assert.assertFalse(OtaInstallPolicy.shouldNotify(0L, 123L))
+        org.junit.Assert.assertTrue(OtaInstallPolicy.shouldNotify(122L, 123L))
+    }
 }

@@ -15,8 +15,7 @@ import app.codeg.android.core.notify.InteractiveNotifier
 import app.codeg.android.core.notify.TaskResultNotifier
 import app.codeg.android.core.notify.TaskResultWatcher
 import app.codeg.android.core.ota.OtaAutoChecker
-import app.codeg.android.core.ota.OtaInstallBus
-import app.codeg.android.core.ota.OtaInstallOutcome
+import app.codeg.android.core.ota.OtaManager
 import app.codeg.android.core.ota.OtaNotifier
 import app.codeg.android.di.ApplicationScope
 import dagger.hilt.android.HiltAndroidApp
@@ -95,6 +94,11 @@ class CodegApplication : Application() {
     @Inject
     lateinit var otaNotifier: OtaNotifier
 
+    // 批v214: OtaManager 的 init 注册 receiver→coordinator 静态桥；必须进程级激活，
+    // 否则进程重建后 receiver 的回调无人接收。
+    @Inject
+    lateinit var otaManager: OtaManager
+
     @Inject
     @ApplicationScope
     lateinit var appScope: CoroutineScope
@@ -149,14 +153,7 @@ class CodegApplication : Application() {
             kotlinx.coroutines.delay(6_000)
             otaAutoChecker.maybeCheck(force = true)
         }
-        appScope.launch {
-            OtaInstallBus.events.collect { outcome ->
-                when (outcome) {
-                    is OtaInstallOutcome.PendingUserAction -> Unit
-                    OtaInstallOutcome.Success -> otaNotifier.postInstallResult(true, null)
-                    is OtaInstallOutcome.Failure -> otaNotifier.postInstallResult(false, outcome.message)
-                }
-            }
-        }
+        // 批v214: 终态通知已收口到 receiver / MY_PACKAGE_REPLACED 单一所有者；
+        // 这里不再 collect bus 重复发通知。OtaManager 的注入本身激活静态桥。
     }
 }

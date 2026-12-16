@@ -8,8 +8,8 @@ import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.displayMessage
 import app.codeg.android.core.ota.OtaErrorKind
 import app.codeg.android.core.ota.OtaException
-import app.codeg.android.core.ota.OtaInstallBus
-import app.codeg.android.core.ota.OtaInstallOutcome
+import app.codeg.android.core.ota.OtaInstallPhase
+import app.codeg.android.core.ota.OtaInstallRoute
 import app.codeg.android.core.ota.OtaManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -39,30 +39,20 @@ class SystemViewModel @Inject constructor(
 
     init {
         load()
-        // Install-session outcomes ride the process-wide bus (the receiver
-        // can't inject); only the newest System screen consumes them.
+        // 批v214: 两个入口共享 OtaManager 的安装状态，UI 只做映射；超时/通知/收口
+        // 全在 OtaManager，避免 SESSION/SILENT/SYSTEM 三条路径状态漂移。
         viewModelScope.launch {
-            OtaInstallBus.events.collect { outcome ->
-                when (outcome) {
-                    is OtaInstallOutcome.PendingUserAction -> _ui.update {
-                        // 批v208 审查 R1-P1: the confirm dialog is up — stop the
-                        // spinner, keep the row locked (see Screen's submitted check)
-                        // so a double-tap can't open a second session.
-                        it.copy(otaSubmitting = false, otaSubmitted = true)
-                    }
-
-                    OtaInstallOutcome.Success -> _ui.update {
-                        it.copy(otaStage = OtaStage.Idle, otaSubmitting = false, otaSubmitted = true)
-                    }
-
-                    is OtaInstallOutcome.Failure -> _ui.update {
-                        it.copy(
-                            otaStage = OtaStage.Idle,
-                            otaSubmitting = false,
-                            otaErrorKind = OtaErrorKind.INSTALL,
-                            otaErrorDetail = outcome.message ?: "install failed",
-                        )
-                    }
+            otaManager.routeState.collect { state ->
+                val active = state.installId >= 0
+                _ui.update {
+                    it.copy(
+                        otaInstallPhase = state.phase,
+                        otaInstallRoute = state.route,
+                        otaApk = state.apk,
+                        otaSubmitting = active && state.phase == OtaInstallPhase.Submitting,
+                        otaSubmitted = active && state.phase != OtaInstallPhase.Idle &&
+                            state.phase != OtaInstallPhase.Submitting,
+                    )
                 }
             }
         }
@@ -137,22 +127,16 @@ class SystemViewModel @Inject constructor(
         }
     }
 
-    /** Download → sha256 verify → PackageInstaller commit. */
+    /** 下载 → 校验 → 选路 → 安装（统一在 OtaManager）。 */
     fun downloadAndInstall() {
         val release = _ui.value.otaResult?.available ?: return
-        if (!otaManager.canInstall) {
-            otaManager.openUnknownSourceSettings()
-            return
-        }
         _ui.update { it.copy(otaStage = OtaStage.Downloading, otaProgress = 0, otaTotal = null, otaErrorKind = null, otaErrorDetail = null, otaSubmitted = false) }
         viewModelScope.launch {
             try {
-                val apk = otaManager.downloadUpdate(release) { written, total ->
+                otaManager.installRelease(release) { written, total ->
                     _ui.update { it.copy(otaProgress = written, otaTotal = total) }
                 }
-                _ui.update { it.copy(otaStage = OtaStage.Verifying, otaApk = apk) }
-                otaManager.install(apk)
-                _ui.update { it.copy(otaStage = OtaStage.Idle, otaSubmitting = true) }
+                _ui.update { it.copy(otaStage = OtaStage.Idle) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: OtaException) {
@@ -169,6 +153,9 @@ class SystemViewModel @Inject constructor(
         val apk = _ui.value.otaApk ?: return
         otaManager.installViaSystem(apk)
     }
+
+    /** GRANT 失败后的授权入口（保留原授权逃生门）。 */
+    fun openGrantSettings() = otaManager.openUnknownSourceSettings()
 
     fun clearOtaError() = _ui.update { it.copy(otaErrorKind = null, otaErrorDetail = null) }
 }
@@ -189,6 +176,8 @@ data class SystemUiState(
     val otaTotal: Long? = null,
     val otaSubmitting: Boolean = false,
     val otaSubmitted: Boolean = false,
+    val otaInstallPhase: OtaInstallPhase = OtaInstallPhase.Idle,
+    val otaInstallRoute: OtaInstallRoute? = null,
     val otaCanInstall: Boolean = true,
     /** 批v209: typed failure → localized message + optional technical detail. */
     val otaErrorKind: OtaErrorKind? = null,

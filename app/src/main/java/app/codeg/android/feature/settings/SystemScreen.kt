@@ -37,6 +37,8 @@ import app.codeg.android.R
 import app.codeg.android.core.designsystem.component.CodegTextField
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.ota.OtaErrorKind
+import app.codeg.android.core.ota.OtaInstallPhase
+import app.codeg.android.core.ota.OtaInstallRoute
 import app.codeg.android.core.ota.OtaModels
 import app.codeg.android.core.ota.messageRes
 
@@ -95,9 +97,14 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                             }
                             OtaStage.Verifying -> Text(stringResource(R.string.ota_verifying), fontSize = 12.sp, color = colors.textSecondary)
                             OtaStage.Idle -> if (ui.otaSubmitting || ui.otaSubmitted) {
-                                // 批v208 审查 R1-P1: locked from commit until the
-                                // system dialog resolves — no double sessions.
-                                Text(stringResource(R.string.ota_submitted), fontSize = 12.sp, color = colors.accent)
+                                // 批v214: 提交后始终有重试入口，不存在「已提交」死胡同。
+                                Text(stringResource(submittedText(ui.otaInstallRoute)), fontSize = 12.sp, color = colors.accent)
+                                if (ui.otaSubmitted && ui.otaInstallPhase != OtaInstallPhase.Installed) {
+                                    PillButton(stringResource(R.string.ota_retry_install), loading = false, onClick = viewModel::downloadAndInstall)
+                                    if (ui.otaInstallPhase == OtaInstallPhase.Unknown) {
+                                        Text(stringResource(R.string.ota_install_check_manually), fontSize = 12.sp, color = colors.textTertiary)
+                                    }
+                                }
                             } else {
                                 PillButton(
                                     label = stringResource(if (ui.otaCanInstall) R.string.ota_download_install else R.string.ota_grant_install),
@@ -122,6 +129,9 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
                     modifier = Modifier.clickable(onClick = viewModel::clearOtaError),
                 )
                 // 批v208 审查 R2-P2: MIUI 回退逃生门 — verified APK 还在缓存里。
+                if (kind == OtaErrorKind.GRANT) {
+                    PillButton(stringResource(R.string.ota_grant_install), loading = false, onClick = viewModel::openGrantSettings)
+                }
                 if (ui.otaApk != null) {
                     PillButton(stringResource(R.string.ota_fallback_install), loading = false, onClick = viewModel::installViaSystem)
                 } else if (ui.otaResult?.available != null) {
@@ -147,6 +157,13 @@ fun SystemContent(viewModel: SystemViewModel = hiltViewModel()) {
         }
         ui.error?.let { Text(it, fontSize = 13.sp, color = colors.danger) }
     }
+}
+
+private fun submittedText(route: OtaInstallRoute?): Int = when (route) {
+    OtaInstallRoute.SILENT_THIRD_PARTY -> R.string.ota_submitted_silent
+    OtaInstallRoute.SESSION -> R.string.ota_submitted_session
+    OtaInstallRoute.SYSTEM -> R.string.ota_submitted_system
+    null -> R.string.ota_submitted
 }
 
 @Composable

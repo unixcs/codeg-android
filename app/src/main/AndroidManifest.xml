@@ -29,6 +29,16 @@
       only 33+ branch is the getParcelableExtra overload. Not a Play policy
       concern: the app is sideload-only. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 批v214 OTA 静默安装: targetSdk 36 的包可见性收紧后，getPackageInfo 查询
+      外部安装器必须显式声明，否则永远返回 NameNotFoundException。安装狮
+      (com.modosa.apkinstaller) 提供 Shizuku 零点击安装通道；Shizuku 本体
+      (moe.shizuku.privileged.api) 用于可用性门槛。 -->
+    <queries>
+        <package android:name="com.modosa.apkinstaller" />
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
@@ -96,6 +106,17 @@
         <receiver
             android:name=".core.ota.OtaInstallReceiver"
             android:exported="false" />
+
+        <!-- 批v214: 安装完成会杀掉本进程，bus/UI 全部失效；新进程里唯一可靠的
+          成功信号是这个广播。ACTION_MY_PACKAGE_REPLACED 只针对本应用，无需
+          scheme 过滤，exported=false 仍可收到系统广播。 -->
+        <receiver
+            android:name=".core.ota.OtaReplaceReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"
