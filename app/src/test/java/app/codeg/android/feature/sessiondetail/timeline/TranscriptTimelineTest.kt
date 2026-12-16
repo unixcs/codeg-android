@@ -6,6 +6,7 @@ import app.codeg.android.core.model.MessageTurn
 import app.codeg.android.core.model.TurnRole
 import app.codeg.android.core.model.TurnUsage
 import app.codeg.android.feature.sessiondetail.LiveSegment
+import app.codeg.android.feature.sessiondetail.LiveTurnBuilder
 import app.codeg.android.feature.sessiondetail.LiveTurnState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -253,5 +254,17 @@ class TranscriptTimelineTest {
         )
         val nodes = TranscriptTimeline.build(turns, emptyList(), null, agent)
         assertEquals(0, nodes.count { it.content is NodeContent.System })
+    }
+
+    @Test
+    fun `a call the next one joins stays the same row as it becomes their group`() {
+        val b = LiveTurnBuilder("live-1")
+        b.upsertToolCall("r1", "Read", "read", "completed", """{"file_path":"a.kt"}""", "a", null)
+        val alone = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+        assertTrue(alone.single { it.id == "tool-r1" }.content is NodeContent.Tool)
+        b.upsertToolCall("r2", "Read", "read", "in_progress", """{"file_path":"b.kt"}""", null, null)
+        val joined = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+        assertTrue(joined.single { it.id == "tool-r1" }.content is NodeContent.ToolGroup)
+        assertTrue(joined.none { it.id == "tool-r2" })
     }
 }

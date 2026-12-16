@@ -14,6 +14,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -151,11 +154,47 @@ import app.codeg.android.feature.sessiondetail.timeline.SessionContextUsage
 import app.codeg.android.feature.sessiondetail.timeline.TimelineNode
 import app.codeg.android.feature.sessiondetail.timeline.TimelineRow
 import app.codeg.android.feature.sessiondetail.timeline.TranscriptTimeline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.time.Instant
+
+/** Rows past the last visible one beyond which [followToEnd] jumps rather than scrolls. */
+private const val FOLLOW_SCROLL_MAX_ROWS = 20
+
+/** Viewports [followToEnd] scrolls through before it gives up and jumps. */
+private const val FOLLOW_SCROLL_MAX_STEPS = 12
+
+/**
+ * Bring the end of the list into view by SCROLLING to it, not by snapping to an index.
+ *
+ * In this Compose (foundation 1.7) a snap to an index resets the list's item animator to an
+ * empty key map (`LazyLayoutItemAnimator.reset`), after which every row with an item animation
+ * reads as newly inserted: following each streamed update that way faded the prompt, the reply
+ * header, its thoughts and tool cards out and back in at every step. A scroll is not a jump.
+ *
+ * Far from the end (a long thread just opened, a send from well up the history) it jumps
+ * instead: scrolling there would lay out every row in between.
+ */
+private suspend fun LazyListState.followToEnd() {
+    val info = layoutInfo
+    val last = info.totalItemsCount - 1
+    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: return
+    if (last - lastVisible <= FOLLOW_SCROLL_MAX_ROWS) {
+        val step = info.viewportSize.height.toFloat().coerceAtLeast(1f)
+        scroll {
+            var steps = 0
+            while (canScrollForward && steps++ < FOLLOW_SCROLL_MAX_STEPS) {
+                if (scrollBy(step) <= 0f) break
+            }
+        }
+    }
+    if (canScrollForward) scrollToItem(last)
+}
 
 /**
  * The session detail screen: the transcript rendered as a vertical **timeline**
@@ -472,39 +511,76 @@ fun SessionDetailScreen(
             last.index >= info.totalItemsCount - 1
         }
     }
+    // isAtBottom is vacuously true before the first layout (no visible items), so it alone
+    // would arm the older-pages sentinel on frame 1 and fire an unrequested older page —
+    // the M1 regression this guard exists to stop. The bottom anchor must be REALLY visible.
+    val bottomAnchorVisible by remember {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key == "__timeline_bottom_anchor__"
+        }
+    }
     var stick by remember { mutableStateOf(true) }
+    // An explicit ask for the bottom (a send, "jump to latest") that holds until the bottom is
+    // reached or the user drags: a scroll already under way when it came — a fling, the jump's
+    // own animation — mustn't unpin it as it settles short of the end.
+    var repin by remember { mutableStateOf(false) }
     // M1 review: the older-pages sentinel must not compose on frame 1 — it sits
     // at index 0, so it would fire one unrequested 120-turn page fetch before
     // the initial pin-to-bottom ever ran. Armed once the first stick scroll has
-    // actually landed.
+    // actually landed. Port note: followToEnd reaches the bottom by scrolling, so arm only
+    // when stick + bottom anchor laid out + a non-empty transcript — never before the first
+    // layout, where isAtBottom is vacuously true on an empty visibleItemsInfo.
     var bottomPinnedOnce by remember { mutableStateOf(false) }
     // Re-evaluate "follow" only when a *user* scroll settles — programmatic scrolls
     // and streamed growth must not flip it (that would race the auto-follow off).
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { inProgress ->
-            if (!inProgress) stick = isAtBottom
+            if (inProgress) return@collect
+            val atBottom = isAtBottom
+            stick = atBottom || repin
+            if (atBottom) repin = false
         }
     }
-    // A freshly sent message always re-pins to the bottom.
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) repin = false }
+    }
+    // A freshly sent message always re-pins to the bottom — stopping a fling still under way,
+    // which the follow would otherwise wait out.
     LaunchedEffect(ui.pendingUserTurns.lastOrNull()?.id) {
-        if (ui.pendingUserTurns.isNotEmpty()) stick = true
+        if (ui.pendingUserTurns.isEmpty()) return@LaunchedEffect
+        stick = true
+        repin = true
+        if (listState.isScrollInProgress) listState.stopScroll()
     }
-    // Follow new / streamed content while pinned. The window's older-pages
-    // sentinel occupies one slot before the nodes, so the bottom anchor lives at
-    // nodes.size + (sentinel ? 1 : 0) — targeting nodes.size parks the viewport
-    // at the top of the last node when it is taller than the screen (fleet M1
-    // review blocker: streaming follow died mid-reply on 120+ turn sessions).
-    LaunchedEffect(nodes.size, ui.live, stick, ui.canLoadOlder) {
-        if (stick && nodes.isNotEmpty()) {
-            listState.scrollToItem(nodes.size + if (ui.canLoadOlder) 1 else 0)
-            bottomPinnedOnce = true
-        }
+    // Follow while pinned: whenever the end of the list is out of view and no one is scrolling,
+    // scroll to it. Driven by the layout, not by the update that grew it, so a card unfolding,
+    // a diagram landing or the keyboard taking room is followed like a streamed word.
+    LaunchedEffect(listState) {
+        snapshotFlow { stick && listState.canScrollForward && !listState.isScrollInProgress }
+            .collect { behind ->
+                if (!behind) return@collect
+                try {
+                    listState.followToEnd()
+                } catch (e: CancellationException) {
+                    // A drag outranks the follow and interrupts it; only this effect ending
+                    // ends the collection.
+                    currentCoroutineContext().ensureActive()
+                }
+            }
+    }
+    // Arm the older-pages sentinel only AFTER a real pin-to-bottom landed on a non-empty
+    // transcript — and after the bottom anchor is actually laid out (bottomAnchorVisible).
+    // Kept separate from the follow collection so an already-at-bottom open (follow never had
+    // to run) still arms it — the old effect did the same on first nodes.
+    LaunchedEffect(stick, bottomAnchorVisible, nodes.isNotEmpty()) {
+        if (stick && bottomAnchorVisible && nodes.isNotEmpty()) bottomPinnedOnce = true
     }
     val scrollToId: (String) -> Unit = remember(nodes) {
         { id ->
             val idx = nodes.indexOfFirst { it.id == id }
             if (idx >= 0) {
                 stick = false // unpin so the stream doesn't immediately yank us back down
+                repin = false
                 scope.launch { listState.animateScrollToItem(idx) }
             }
         }
@@ -530,6 +606,7 @@ fun SessionDetailScreen(
         val idx = nodes.indexOfFirst { it.id == target.turnId }
         if (idx < 0) return@LaunchedEffect
         stick = false
+        repin = false
         scope.launch { listState.animateScrollToItem(idx) }
         highlightedNodeId = target.turnId
         viewModel.consumeScrollToTurn()
@@ -896,9 +973,10 @@ fun SessionDetailScreen(
                             )
                             Box(
                                 Modifier
-                                    // animateItem belongs on the item ROOT (this Box), or
-                                    // the flash wash would snap while the row animated.
-                                    .then(if (node.content is NodeContent.AssistantBlock) Modifier else Modifier.animateItem())
+                                    // No item animation: every change lands at once. A fade blinked
+                                    // a re-keyed row (live → saved, a pending prompt → the saved one)
+                                    // out and back, left a removed row over its successor, and after
+                                    // any index snap faded every row on screen in anew (followToEnd).
                                     .background(flashColor),
                             ) {
                                 TimelineRow(
@@ -929,13 +1007,14 @@ fun SessionDetailScreen(
             // than sitting in the composer stack, where its full-width row pushed the bottom
             // of the transcript up under a band. Shown only while scrolled up.
             AnimatedVisibility(
-                visible = hasContent && !isAtBottom,
+                visible = hasContent && !isAtBottom && !stick,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
             ) {
                 JumpToLatestButton {
                     stick = true
+                    repin = true
                     scope.launch { listState.animateScrollToItem(nodes.size + if (ui.canLoadOlder) 1 else 0) }
                 }
             }
