@@ -43,6 +43,13 @@ class ServerRepository @Inject constructor(
     val visibleProfiles: Flow<List<ServerProfile>> =
         serverStore.profiles.map { list -> list.filter { it.visible } }
 
+    /** 批v205 (fengx.76): persist the device-bar order (drag-to-sort in the
+     *  Servers screen). Feeds profiles → visibleProfiles → the device bar,
+     *  swipe ring and aggregate device order with no extra sorting layer. */
+    suspend fun reorder(orderedIds: List<String>) {
+        serverStore.reorder(orderedIds)
+    }
+
     /** Flip a device's visibility without touching its token or selection. */
     suspend fun setVisible(id: String, visible: Boolean) {
         serverStore.update(id) { it.copy(visible = visible) }

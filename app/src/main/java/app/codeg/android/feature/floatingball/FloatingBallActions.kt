@@ -80,6 +80,9 @@ object FloatingBallCatalog {
         // 批v174: QR migration handoff (old phone → new phone). No default
         // binding (批v150 growth policy) — the user opts in via ball settings.
         "migrateQr" to R.string.ball_action_migrate_qr,
+        // fengx.76: scan a migration/connect QR (new phone side). No default
+        // binding either.
+        "migrateScan" to R.string.ball_action_migrate_scan,
     )
 
     val ACTION_IDS = ACTIONS.map { it.first }.toSet()

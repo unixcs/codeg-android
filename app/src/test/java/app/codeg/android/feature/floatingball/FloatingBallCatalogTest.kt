@@ -65,9 +65,9 @@ class FloatingBallCatalogTest {
         // v160 added cycleSessionCustom; v171 the two swipe-binding cycles
         // (cycleSwipeLeft/cycleSwipeRight); v172 quickSave; v180 devicesOverview;
         // v180-E tasksOverview/taskAutomations; v174 migrateQr (no default
-        // binding, 批v150 policy).
+        // binding, 批v150 policy); fengx.76 migrateScan (no default binding).
         // The count guard stays so an accidental catalog change is caught in CI.
-        assertEquals(38, FloatingBallCatalog.ACTIONS.size)
+        assertEquals(39, FloatingBallCatalog.ACTIONS.size)
         assertEquals("recentSession1", FloatingBallCatalog.DEFAULT_BINDINGS["upThenRight"])
         assertEquals("recentSession2", FloatingBallCatalog.DEFAULT_BINDINGS["upRightThenDown"])
         assertEquals("recentSession3", FloatingBallCatalog.DEFAULT_BINDINGS["upLeftThenRight"])
@@ -78,6 +78,13 @@ class FloatingBallCatalogTest {
         assertTrue("missing action devicesOverview", "devicesOverview" in FloatingBallCatalog.ACTION_IDS)
         // v150 policy: catalog growth never rebinds an existing gesture.
         assertTrue(FloatingBallCatalog.DEFAULT_BINDINGS.values.none { it == "devicesOverview" })
+    }
+
+    @Test
+    fun `fengx76 adds migrateScan without touching defaults`() {
+        assertTrue("missing action migrateScan", "migrateScan" in FloatingBallCatalog.ACTION_IDS)
+        // v150 policy: catalog growth never rebinds an existing gesture.
+        assertTrue(FloatingBallCatalog.DEFAULT_BINDINGS.values.none { it == "migrateScan" })
     }
 
     @Test

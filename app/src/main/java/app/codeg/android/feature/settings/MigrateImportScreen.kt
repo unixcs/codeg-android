@@ -1,6 +1,10 @@
 package app.codeg.android.feature.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,13 +25,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,12 +52,15 @@ import app.codeg.android.core.network.CodegClient
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import javax.inject.Inject
 
 /**
@@ -98,7 +108,8 @@ class MigrateImportViewModel @Inject constructor(
 
     data class Ui(
         val decoding: Boolean = false,
-        val decodeFailed: Boolean = false,
+        /** Human-readable reason the last scan failed to decode/validate. */
+        val decodeError: String? = null,
         val preview: Preview? = null,
         val applying: Boolean = false,
         val result: Result? = null,
@@ -112,14 +123,23 @@ class MigrateImportViewModel @Inject constructor(
      *  only from here. */
     private var payload: MigratePayload? = null
 
+    /** Cancels a superseded decode when the dialog is re-mounted with a new
+     *  code (rescan) before the previous decode finishes. */
+    private var previewJob: Job? = null
+    private var previewToken = 0
+
     /** Decodes + validates the scanned code. Runs on every mount (the dialog
      *  host passes a fresh `code` per scan); re-scanning the same code re-runs
-     *  because unmounting the dialog drops the LaunchedEffect. */
+     *  because unmounting the dialog drops the LaunchedEffect. A rescan while a
+     *  previous decode is still in flight cancels it instead of being ignored. */
     fun preview(code: String) {
-        if (_ui.value.decoding || _ui.value.applying) return
+        if (_ui.value.applying) return
+        previewToken += 1
+        val token = previewToken
+        previewJob?.cancel()
         payload = null
         _ui.value = Ui(decoding = true)
-        viewModelScope.launch {
+        previewJob = viewModelScope.launch {
             try {
                 val parsed = withContext(Dispatchers.Default) {
                     val p = MigrationCode.decodeMigrate(code)
@@ -146,8 +166,9 @@ class MigrateImportViewModel @Inject constructor(
                         }
                         .distinctBy { it.server_id })
                 }
-                payload = parsed
                 val locals = repository.profiles.first().associateBy { it.id }
+                if (token != previewToken) return@launch
+                payload = parsed
                 _ui.value = Ui(preview = Preview(
                     servers = parsed.servers.map { s ->
                         val local = locals[s.server_id]
@@ -156,8 +177,10 @@ class MigrateImportViewModel @Inject constructor(
                     ideaCount = parsed.inbox.size,
                     settingsCount = parsed.settings.size,
                 ))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.value = Ui(decodeFailed = true)
+                if (token == previewToken) _ui.value = Ui(decodeError = migrationErrorReason(e))
             }
         }
     }
@@ -251,24 +274,74 @@ class MigrateImportViewModel @Inject constructor(
 }
 
 /**
+ * Maps a migration-code decode/validation failure to a short readable reason.
+ * The message checks mirror the stable error strings asserted in
+ * MigrationCodeTest ("not a codeg QR code", "wrong format", "corrupt …",
+ * "truncated stream", "too many servers"); validation messages thrown by the
+ * preview itself (e.g. "缺少必要字段") are already user-readable.
+ */
+internal fun migrationErrorReason(e: Throwable): String {
+    val message = e.message.orEmpty()
+    return when {
+        e is SerializationException -> "二维码数据损坏或不完整"
+        message.contains("not a codeg QR code") || message.startsWith("wrong format") ->
+            "不是 Codeg 二维码"
+        message.contains("corrupt") || message.contains("truncated") ->
+            "二维码数据损坏或不完整"
+        message.contains("too many") -> "设备数量或条目超出限制"
+        message.isNotBlank() -> message
+        else -> "未知错误"
+    }
+}
+
+/**
  * Launches the zxing QR scanner and hands a non-blank result to [onCode].
- * The capture activity manages the CAMERA runtime permission itself
- * (zxing-android-embedded CaptureManager). Callers keep their own pending-code
- * state and mount [MigrateImportScreen] for it.
+ * The CAMERA runtime permission is requested explicitly first: the embedded
+ * capture activity only self-handles it in recent builds and a denial used to
+ * dismiss the scanner with no feedback, which read as "tap 扫码 does nothing".
+ * Any launch failure (no camera activity, security exception) surfaces a toast
+ * instead of crashing. Callers keep their own pending-code state and mount
+ * [MigrateScanDialog] for it.
  */
 @Composable
 fun rememberMigrateScan(onCode: (String) -> Unit): () -> Unit {
+    val context = LocalContext.current
     val prompt = stringResource(R.string.migrate_scan_prompt)
-    val launcher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        result.contents?.takeIf { it.isNotBlank() }?.let(onCode)
+    val permissionNeeded = stringResource(R.string.migrate_scan_permission_needed)
+    val unavailable = stringResource(R.string.migrate_scan_unavailable)
+    val latestOnCode by rememberUpdatedState(onCode)
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.trim()?.takeIf { it.isNotEmpty() }?.let { latestOnCode(it) }
+    }
+    val launchScan: () -> Unit = {
+        runCatching {
+            scanLauncher.launch(ScanOptions().apply {
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                setPrompt(prompt)
+                setBeepEnabled(false)
+                setOrientationLocked(true)
+            })
+        }.onFailure {
+            Toast.makeText(context, unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            launchScan()
+        } else {
+            Toast.makeText(context, permissionNeeded, Toast.LENGTH_SHORT).show()
+        }
     }
     return {
-        launcher.launch(ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt(prompt)
-            setBeepEnabled(false)
-            setOrientationLocked(true)
-        })
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            launchScan()
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 }
 
@@ -276,6 +349,7 @@ fun rememberMigrateScan(onCode: (String) -> Unit): () -> Unit {
 fun MigrateImportScreen(
     code: String,
     onDismiss: () -> Unit,
+    onRescan: (() -> Unit)? = null,
     viewModel: MigrateImportViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(code) { viewModel.preview(code) }
@@ -308,13 +382,42 @@ fun MigrateImportScreen(
                         onDismiss = onDismiss,
                     )
                     ui.decoding || ui.applying -> CircularProgressIndicator(Modifier.padding(32.dp))
-                    ui.decodeFailed -> Text(
-                        stringResource(R.string.migrate_import_failed),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                    ui.decodeError != null -> ScanFailureActions(
+                        message = ui.decodeError!!,
+                        onRescan = onRescan,
+                        onDismiss = onDismiss,
                     )
                 }
             }
+        }
+    }
+}
+
+/** Failure state shared by both import dialogs: reason + optional rescan + close. */
+@Composable
+private fun ScanFailureActions(
+    message: String,
+    onRescan: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    Text(
+        stringResource(R.string.migrate_import_failed),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+    )
+    Text(
+        message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onRescan != null) {
+            TextButton(onClick = onRescan) {
+                Text(stringResource(R.string.migrate_scan_again))
+            }
+        }
+        TextButton(onClick = onDismiss) {
+            Text(stringResource(R.string.common_close))
         }
     }
 }
@@ -326,11 +429,11 @@ fun MigrateImportScreen(
  * no clipboard password layer on QR codes; format validation IS the guard).
  */
 @Composable
-fun MigrateScanDialog(code: String, onDismiss: () -> Unit) {
+fun MigrateScanDialog(code: String, onDismiss: () -> Unit, onRescan: (() -> Unit)? = null) {
     if (code.startsWith(MigrationCode.CONNECT_PREFIX)) {
-        ConnectImportScreen(code = code, onDismiss = onDismiss)
+        ConnectImportScreen(code = code, onDismiss = onDismiss, onRescan = onRescan)
     } else {
-        MigrateImportScreen(code = code, onDismiss = onDismiss)
+        MigrateImportScreen(code = code, onDismiss = onDismiss, onRescan = onRescan)
     }
 }
 
@@ -352,7 +455,7 @@ class ConnectImportViewModel @Inject constructor(
 
     data class Ui(
         val decoding: Boolean = false,
-        val decodeFailed: Boolean = false,
+        val decodeError: String? = null,
         val preview: Preview? = null,
         val applying: Boolean = false,
         val appliedName: String? = null,
@@ -362,10 +465,16 @@ class ConnectImportViewModel @Inject constructor(
     private val _ui = MutableStateFlow(Ui())
     val ui = _ui.asStateFlow()
 
+    private var previewJob: Job? = null
+    private var previewToken = 0
+
     fun preview(code: String) {
-        if (_ui.value.decoding || _ui.value.applying) return
+        if (_ui.value.applying) return
+        previewToken += 1
+        val token = previewToken
+        previewJob?.cancel()
         _ui.value = Ui(decoding = true)
-        viewModelScope.launch {
+        previewJob = viewModelScope.launch {
             try {
                 val parsed = withContext(Dispatchers.Default) {
                     val p = MigrationCode.decodeConnect(code)
@@ -383,9 +492,12 @@ class ConnectImportViewModel @Inject constructor(
                     p.copy(base_url = url)
                 }
                 val local = repository.profiles.first().firstOrNull { it.id == parsed.server_id }
+                if (token != previewToken) return@launch
                 _ui.value = Ui(preview = Preview(parsed, local != null, local?.name))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _ui.value = Ui(decodeFailed = true)
+                if (token == previewToken) _ui.value = Ui(decodeError = migrationErrorReason(e))
             }
         }
     }
@@ -419,6 +531,7 @@ class ConnectImportViewModel @Inject constructor(
 fun ConnectImportScreen(
     code: String,
     onDismiss: () -> Unit,
+    onRescan: (() -> Unit)? = null,
     viewModel: ConnectImportViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(code) { viewModel.preview(code) }
@@ -488,16 +601,28 @@ fun ConnectImportScreen(
                             Text(stringResource(R.string.common_close))
                         }
                     }
-                    ui.writeFailed -> Text(
-                        stringResource(R.string.connect_import_failed),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    ui.writeFailed -> {
+                        Text(
+                            stringResource(R.string.connect_import_failed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (onRescan != null) {
+                                TextButton(onClick = onRescan) {
+                                    Text(stringResource(R.string.migrate_scan_again))
+                                }
+                            }
+                            TextButton(onClick = onDismiss) {
+                                Text(stringResource(R.string.common_close))
+                            }
+                        }
+                    }
                     ui.decoding || ui.applying -> CircularProgressIndicator(Modifier.padding(32.dp))
-                    ui.decodeFailed -> Text(
-                        stringResource(R.string.migrate_import_failed),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                    ui.decodeError != null -> ScanFailureActions(
+                        message = ui.decodeError!!,
+                        onRescan = onRescan,
+                        onDismiss = onDismiss,
                     )
                 }
             }

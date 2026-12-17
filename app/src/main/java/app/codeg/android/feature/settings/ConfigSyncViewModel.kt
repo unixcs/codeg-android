@@ -6,20 +6,30 @@ import app.codeg.android.core.data.ServerRepository
 import app.codeg.android.core.security.ConfigSyncCrypto
 import app.codeg.android.core.security.ConfigSyncException
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import java.time.Instant
 import javax.inject.Inject
 
 /**
- * Double-phone config sync (batch v142): encrypted-text export / import of the
- * server list. Entirely local — no network, no server API, no file access;
- * the ciphertext travels via the system clipboard only.
+ * Double-phone config sync (batch v142): export / import of the server list.
+ * Entirely local — no network, no server API, no file access; the payload
+ * travels via the system clipboard only.
+ *
+ * fengx.76: the export is now PLAINTEXT JSON (servers live on private
+ * Tailscale/Telnet networks unreachable from the internet, so the old
+ * password-encryption round-trip was friction without a threat model). Both
+ * sides pick which servers to export/import (all selected by default). Old
+ * password-encrypted envelopes are still accepted: the import flow detects
+ * `codeg-mobile-encrypted` and asks for the one-time password.
  */
 @HiltViewModel
 class ConfigSyncViewModel @Inject constructor(
@@ -44,12 +54,23 @@ class ConfigSyncViewModel @Inject constructor(
         val servers: List<PayloadServer>,
     )
 
+    /** One server row in the export picker. A tokenless profile can't restore a
+     *  connection, so it is listed but unselectable. */
+    data class ExportCandidate(
+        val id: String,
+        val name: String,
+        val baseUrl: String,
+        val hasToken: Boolean,
+    )
+
     data class ImportCandidate(
         val payload: PayloadServer,
         val existsLocally: Boolean,
         val localName: String?,
-        /** Include in the import. New entries default YES, conflicts default NO
-         * (keep local) — both user-changeable. */
+        /** Include in the import. Every row defaults to YES (fengx.76 owner
+         *  decision: restoring the same list on another phone should just
+         *  work); existing local servers are flagged "将覆盖本机" and can be
+         *  unchecked individually. */
         val useImported: Boolean,
     )
 
@@ -57,8 +78,13 @@ class ConfigSyncViewModel @Inject constructor(
         val exportBusy: Boolean = false,
         val exportError: String? = null,
         val exportText: String? = null,
+        val exportCandidates: List<ExportCandidate>? = null,
+        val exportSelected: Set<String> = emptySet(),
         val importBusy: Boolean = false,
         val importError: String? = null,
+        /** The pasted text is an old encrypted envelope; show the one-time
+         *  password field. */
+        val importNeedsPassword: Boolean = false,
         val preview: List<ImportCandidate>? = null,
         val importResult: String? = null,
     )
@@ -66,10 +92,56 @@ class ConfigSyncViewModel @Inject constructor(
     private val _ui = MutableStateFlow(UiState())
     val ui = _ui.asStateFlow()
 
-    fun export(password: CharArray, onCopied: (String, Int) -> Unit) {
+    /** Guards [beginExport] against a stale load landing after a reset/reopen. */
+    private var exportLoadSeq = 0
+
+    /** Loads the server list for the export picker; complete entries default
+     *  selected. Called when the export dialog opens. */
+    fun beginExport() {
+        exportLoadSeq += 1
+        val seq = exportLoadSeq
+        _ui.value = _ui.value.copy(
+            exportCandidates = null,
+            exportSelected = emptySet(),
+            exportText = null,
+            exportError = null,
+        )
+        viewModelScope.launch {
+            try {
+                val candidates = withContext(Dispatchers.Default) {
+                    repository.profiles.first().map { p ->
+                        ExportCandidate(p.id, p.name, p.baseUrl, repository.token(p.id) != null)
+                    }
+                }
+                if (seq != exportLoadSeq) return@launch
+                _ui.value = _ui.value.copy(
+                    exportCandidates = candidates,
+                    exportSelected = candidates.filter { it.hasToken }.map { it.id }.toSet(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (seq == exportLoadSeq) {
+                    _ui.value = _ui.value.copy(exportCandidates = emptyList(), exportError = "读取设备列表失败")
+                }
+            }
+        }
+    }
+
+    fun toggleExport(id: String) {
+        val current = _ui.value
+        val candidate = current.exportCandidates?.firstOrNull { it.id == id } ?: return
+        if (!candidate.hasToken) return
+        _ui.value = current.copy(
+            exportSelected = if (id in current.exportSelected) current.exportSelected - id else current.exportSelected + id,
+        )
+    }
+
+    /** Copies the picked servers to the clipboard as plaintext JSON. */
+    fun export(selectedIds: Set<String>, onCopied: (String, Int) -> Unit = { _, _ -> }) {
         if (_ui.value.exportBusy) return
-        if (password.size < 12) {
-            _ui.value = _ui.value.copy(exportError = "临时密码至少 12 位")
+        if (selectedIds.isEmpty()) {
+            _ui.value = _ui.value.copy(exportError = "请至少选择一台设备")
             return
         }
         _ui.value = _ui.value.copy(exportBusy = true, exportError = null, exportText = null)
@@ -78,8 +150,8 @@ class ConfigSyncViewModel @Inject constructor(
                 var skipped = 0
                 val text = withContext(Dispatchers.Default) {
                     val all = repository.profiles.first()
-                    val total = all.size
-                    val servers = all.mapNotNull { profile ->
+                    val selected = all.filter { it.id in selectedIds }
+                    val servers = selected.mapNotNull { profile ->
                         // A profile without a token can't restore a connection —
                         // export only complete entries.
                         repository.token(profile.id)?.let { token ->
@@ -91,92 +163,137 @@ class ConfigSyncViewModel @Inject constructor(
                         }
                     }
                     if (servers.isEmpty()) throw ConfigSyncException("没有可导出的服务器配置")
-                    skipped = total - servers.size
-                    val json = kotlinx.serialization.json.Json { encodeDefaults = true }
-                    val payload = json.encodeToString(
+                    skipped = selected.size - servers.size
+                    val json = Json { encodeDefaults = true }
+                    json.encodeToString(
                         Payload.serializer(),
                         Payload(exported_at = Instant.now().toString(), servers = servers),
                     )
-                    ConfigSyncCrypto.encrypt(password, payload.toByteArray(Charsets.UTF_8))
                 }
                 _ui.value = _ui.value.copy(
                     exportBusy = false,
                     exportText = text,
-                    exportError = if (skipped > 0) "注意：有 $skipped 台未配置 Token 的设备已跳过" else null,
+                    // The "skipped" notice is carried by onCopied(skipped) and
+                    // rendered by the dialog; exportError stays reserved for
+                    // real failures (and copy failure).
+                    exportError = null,
                 )
                 onCopied(text, skipped)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ConfigSyncException) {
-                _ui.value = _ui.value.copy(exportBusy = false, exportError = e.message)
+                _ui.value = _ui.value.copy(exportBusy = false, exportError = e.message ?: "导出失败")
             } catch (e: Exception) {
                 _ui.value = _ui.value.copy(exportBusy = false, exportError = "导出失败")
-            } finally {
-                password.fill('\u0000')
             }
         }
     }
 
-    fun previewImport(text: String, password: CharArray) {
-        if (_ui.value.importBusy) return
-        _ui.value = _ui.value.copy(importBusy = true, importError = null, importResult = null)
+    /** Decodes + validates the pasted text and builds the import preview.
+     *  [password] is only needed for old encrypted envelopes; it is zeroed as
+     *  soon as decoding finishes (or immediately on a busy early-return). */
+    fun previewImport(text: String, password: CharArray? = null) {
+        if (_ui.value.importBusy) {
+            password?.fill('\u0000')
+            return
+        }
+        _ui.value = _ui.value.copy(
+            importBusy = true,
+            importError = null,
+            importResult = null,
+            importNeedsPassword = false,
+        )
         viewModelScope.launch {
             try {
-                val payload = withContext(Dispatchers.Default) {
-                    val plain = ConfigSyncCrypto.decrypt(password, text)
-                    kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-                        .decodeFromString(Payload.serializer(), plain.decodeToString())
-                }.let { parsed ->
-                    // Schema + field validation BEFORE any local write (go.md §8.3).
-                    if (parsed.format != "codeg-mobile-config" || parsed.schema_version != 1) {
-                        throw ConfigSyncException("不支持的数据格式")
-                    }
-                    // R14: server_id lands in the Servers editor nav route
-                    // (MainShell) and as a profile id everywhere — a hand-crafted
-                    // envelope used to be able to smuggle route metacharacters
-                    // (%&?=/) or control chars through the preview (which does
-                    // not even display the id). Constrain to the charset the app
-                    // itself generates (UUID ⊂ this); name gets a length bound so
-                    // a 100KB string can't park itself in Compose Text.
-                    val idPattern = Regex("[A-Za-z0-9._-]{1,64}")
-                    parsed.servers.forEach { s ->
-                        require(s.server_id.isNotBlank() && s.base_url.isNotBlank() && s.token.isNotBlank()) { "缺少必要字段" }
-                        require(idPattern.matches(s.server_id)) { "server_id 含非法字符" }
-                        require(s.name.length <= 64) { "设备名过长" }
-                    }
-                    if (parsed.servers.size > 200) throw ConfigSyncException("设备数量超出限制")
-                    // R14: same door the manual editor uses — normalize (scheme
-                    // default, /api strip) and require http(s), so an imported
-                    // host:8080 or file:// URL fails here with a clear message
-                    // instead of an obscure scheme error at request time. Also
-                    // dedupe by server_id: duplicates made toggleUse flip two
-                    // rows together and applied-count double-report.
-                    parsed.copy(servers = parsed.servers
-                        .map { s ->
-                            val url = app.codeg.android.core.network.CodegClient.normalizeBaseUrl(s.base_url)
-                            require(url.startsWith("http://") || url.startsWith("https://")) {
-                                "base_url 必须是 http(s) 地址"
-                            }
-                            s.copy(base_url = url)
+                val decoded = withContext(Dispatchers.Default) {
+                    val legacy = ConfigSyncCrypto.isLegacyEnvelope(text)
+                    if (legacy && (password == null || password.isEmpty())) {
+                        null to true
+                    } else {
+                        val raw = if (legacy) {
+                            ConfigSyncCrypto.decrypt(password!!, text).decodeToString()
+                        } else {
+                            // Plaintext JSON exported by fengx.76+.
+                            text.trim().removePrefix("\uFEFF").trim()
                         }
-                        .distinctBy { it.server_id })
+                        validatePayload(
+                            Json { ignoreUnknownKeys = true }
+                                .decodeFromString(Payload.serializer(), raw),
+                        ) to legacy
+                    }
+                }
+                val payload = decoded.first
+                if (payload == null) {
+                    _ui.value = _ui.value.copy(importBusy = false, importNeedsPassword = true)
+                    return@launch
                 }
                 val locals = repository.profiles.first().associateBy { it.id }
                 _ui.value = _ui.value.copy(
                     importBusy = false,
+                    importNeedsPassword = false,
                     preview = payload.servers.map { s ->
                         val local = locals[s.server_id]
-                        ImportCandidate(s, local != null, local?.name, useImported = local == null)
+                        ImportCandidate(s, local != null, local?.name, useImported = true)
                     },
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SerializationException) {
+                _ui.value = _ui.value.copy(importBusy = false, importError = "导入失败：数据无效")
             } catch (e: ConfigSyncException) {
-                _ui.value = _ui.value.copy(importBusy = false, importError = e.message)
+                val legacy = runCatching { ConfigSyncCrypto.isLegacyEnvelope(text) }.getOrDefault(false)
+                _ui.value = _ui.value.copy(
+                    importBusy = false,
+                    importNeedsPassword = legacy,
+                    importError = e.message ?: "导入失败",
+                )
             } catch (e: IllegalArgumentException) {
-                _ui.value = _ui.value.copy(importBusy = false, importError = "数据校验失败：${e.message ?: "字段缺失"}")
+                val legacy = runCatching { ConfigSyncCrypto.isLegacyEnvelope(text) }.getOrDefault(false)
+                _ui.value = _ui.value.copy(
+                    importBusy = false,
+                    importNeedsPassword = legacy,
+                    importError = "数据校验失败：${e.message ?: "字段缺失"}",
+                )
             } catch (e: Exception) {
                 _ui.value = _ui.value.copy(importBusy = false, importError = "导入失败：数据无效")
             } finally {
-                password.fill('\u0000')
+                password?.fill('\u0000')
             }
         }
+    }
+
+    /** Schema + field validation BEFORE any local write (go.md §8.3). */
+    private fun validatePayload(parsed: Payload): Payload {
+        if (parsed.format != "codeg-mobile-config" || parsed.schema_version != 1) {
+            throw ConfigSyncException("不支持的数据格式")
+        }
+        // R14: server_id lands in the Servers editor nav route (MainShell) and
+        // as a profile id everywhere — a hand-crafted payload used to be able
+        // to smuggle route metacharacters (%&?=/) or control chars through the
+        // preview (which does not even display the id). Constrain to the
+        // charset the app itself generates (UUID ⊂ this); name gets a length
+        // bound so a 100KB string can't park itself in Compose Text.
+        val idPattern = Regex("[A-Za-z0-9._-]{1,64}")
+        parsed.servers.forEach { s ->
+            require(s.server_id.isNotBlank() && s.base_url.isNotBlank() && s.token.isNotBlank()) { "缺少必要字段" }
+            require(idPattern.matches(s.server_id)) { "server_id 含非法字符" }
+            require(s.name.length <= 64) { "设备名过长" }
+        }
+        if (parsed.servers.size > 200) throw ConfigSyncException("设备数量超出限制")
+        // R14: same door the manual editor uses — normalize (scheme default,
+        // /api strip) and require http(s), so an imported host:8080 or file://
+        // URL fails here with a clear message instead of an obscure scheme
+        // error at request time. Also dedupe by server_id: duplicates made
+        // toggleUse flip two rows together and applied-count double-report.
+        return parsed.copy(servers = parsed.servers
+            .map { s ->
+                val url = app.codeg.android.core.network.CodegClient.normalizeBaseUrl(s.base_url)
+                require(url.startsWith("http://") || url.startsWith("https://")) {
+                    "base_url 必须是 http(s) 地址"
+                }
+                s.copy(base_url = url)
+            }
+            .distinctBy { it.server_id })
     }
 
     fun toggleUse(serverId: String) {
@@ -239,10 +356,21 @@ class ConfigSyncViewModel @Inject constructor(
     }
 
     fun resetExport() {
-        _ui.value = _ui.value.copy(exportText = null, exportError = null)
+        exportLoadSeq += 1
+        _ui.value = _ui.value.copy(
+            exportText = null,
+            exportError = null,
+            exportCandidates = null,
+            exportSelected = emptySet(),
+        )
     }
 
     fun resetImport() {
-        _ui.value = _ui.value.copy(preview = null, importError = null, importResult = null)
+        _ui.value = _ui.value.copy(
+            preview = null,
+            importError = null,
+            importResult = null,
+            importNeedsPassword = false,
+        )
     }
 }

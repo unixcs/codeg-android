@@ -95,14 +95,15 @@ fun SessionArtifactsCard(
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
         Column {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    // fengx.76 需求6: 折叠行高度减半（48dp → 24dp，总高约 28dp）.
+                    .heightIn(min = 24.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .clickable(
                         role = Role.Button,
@@ -110,13 +111,13 @@ fun SessionArtifactsCard(
                             if (expanded) R.string.session_artifacts_collapse else R.string.session_artifacts_expand
                         ),
                     ) { displayTier = displayTier.toggleExpanded() }
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                    .padding(horizontal = 10.dp, vertical = 1.dp),
             ) {
                 Icon(
                     Icons.Rounded.Description,
                     contentDescription = null,
                     tint = colors.accent,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(14.dp),
                 )
                 Text(
                     stringResource(R.string.session_artifacts_title, shown.size),
@@ -132,12 +133,12 @@ fun SessionArtifactsCard(
                         .padding(start = 10.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { docsOnly = !docsOnly }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
                 )
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(24.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(
                             role = Role.Button,
@@ -165,7 +166,7 @@ fun SessionArtifactsCard(
                             }
                         ),
                         tint = colors.textTertiary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                 }
                 Icon(
@@ -173,7 +174,7 @@ fun SessionArtifactsCard(
                     contentDescription = null,
                     tint = colors.textTertiary,
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(14.dp)
                         .rotate(if (expanded) 180f else 0f),
                 )
             }

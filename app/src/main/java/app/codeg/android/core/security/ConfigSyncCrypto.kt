@@ -77,18 +77,46 @@ object ConfigSyncCrypto {
         )
     }
 
+    /** Strips soft line breaks / zero-width chars / folded spaces from a pasted
+     *  envelope. The legacy encrypted envelope is compact single-line JSON, so
+     *  spaces inside it are impossible; the plaintext payload is JSON parsed by
+     *  a tolerant parser after its own trim, so callers use this only for
+     *  detection/decryption of envelope-shaped text. */
+    fun sanitizeEnvelopeText(raw: String): String = raw
+        .replace("\r", "").replace("\n", "")
+        .replace("\u200b", "").replace("\uFEFF", "")
+        // Messengers also fold long pastes with PLAIN SPACES; the envelope
+        // is compact single-line JSON, so spaces inside it are impossible.
+        .replace(" ", "")
+        .trim()
+
+    /** True when [text] is an old password-encrypted envelope
+     *  (`codeg-mobile-encrypted`) — the import UI then asks for the one-time
+     *  password. Plaintext JSON payloads return false. Lenient fallback: a
+     *  legacy envelope whose body fails full decoding (e.g. an unknown field
+     *  with an unexpected type) is still recognized by its format marker so
+     *  the user gets the password prompt instead of a generic parse error. */
+    fun isLegacyEnvelope(text: String): Boolean {
+        val cleaned = sanitizeEnvelopeText(text)
+        if (!cleaned.startsWith("{")) return false
+        return try {
+            json.decodeFromString(Envelope.serializer(), cleaned).format == FORMAT
+        } catch (e: Exception) {
+            // Require the envelope shape too, so a plaintext payload that
+            // merely mentions the marker string is not misrouted to the
+            // password prompt.
+            cleaned.contains("\"format\":\"$FORMAT\"") &&
+                cleaned.contains("\"salt\"") &&
+                cleaned.contains("\"ciphertext\"")
+        }
+    }
+
     /** Decrypts and authenticates; throws [ConfigSyncException] with a user-safe message. */
     fun decrypt(password: CharArray, envelopeText: String): ByteArray {
         // Phone-to-phone transfer often injects soft line breaks / zero-width
         // chars into long pastes; the envelope is single-line JSON, so stripping
         // them is zero-risk and saves a confusing "format" error.
-        val cleaned = envelopeText
-            .replace("\r", "").replace("\n", "")
-            .replace("\u200b", "").replace("\uFEFF", "")
-            // Messengers also fold long pastes with PLAIN SPACES; the envelope
-            // is compact single-line JSON, so spaces inside it are impossible.
-            .replace(" ", "")
-            .trim()
+        val cleaned = sanitizeEnvelopeText(envelopeText)
         val env = try {
             json.decodeFromString(Envelope.serializer(), cleaned)
         } catch (e: Exception) {

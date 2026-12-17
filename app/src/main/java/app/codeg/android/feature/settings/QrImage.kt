@@ -45,29 +45,48 @@ fun QrCodeImage(
 ) {
     var failed by remember(code) { mutableStateOf(false) }
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = code) {
-        withContext(Dispatchers.Default) {
-            val hints = mapOf(
-                EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-                EncodeHintType.CHARACTER_SET to "UTF-8",
-            )
-            runCatching {
-                val matrix = QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-                val w = matrix.width
-                val h = matrix.height
-                val fg = Color.Black.toArgb()
-                val bg = Color.White.toArgb()
-                val pixels = IntArray(w * h)
-                for (y in 0 until h) {
-                    val row = y * w
-                    for (x in 0 until w) {
-                        pixels[row + x] = if (matrix.get(x, y)) fg else bg
+        val result = withContext(Dispatchers.Default) {
+            // fengx.76: add the 4-module quiet zone (scanners need the white
+            // border to lock on; MARGIN-less codes failed to scan on some
+            // devices) and retry at error-correction L when an M-level encode
+            // chokes on a dense payload — a scannable L code beats a failure
+            // screen.
+            val encoded = runCatching {
+                val hints = mapOf(
+                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+                    EncodeHintType.CHARACTER_SET to "UTF-8",
+                    EncodeHintType.MARGIN to 4,
+                )
+                QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+            }.recoverCatching {
+                val hints = mapOf(
+                    EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L,
+                    EncodeHintType.CHARACTER_SET to "UTF-8",
+                    EncodeHintType.MARGIN to 4,
+                )
+                QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+            }
+            encoded.getOrNull()?.let { matrix ->
+                runCatching {
+                    val w = matrix.width
+                    val h = matrix.height
+                    val fg = Color.Black.toArgb()
+                    val bg = Color.White.toArgb()
+                    val pixels = IntArray(w * h)
+                    for (y in 0 until h) {
+                        val row = y * w
+                        for (x in 0 until w) {
+                            pixels[row + x] = if (matrix.get(x, y)) fg else bg
+                        }
                     }
-                }
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-                value = bmp.asImageBitmap()
-            }.onFailure { failed = true }
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+                    bmp.asImageBitmap()
+                }.getOrNull()
+            }
         }
+        // State is written back on the composition (main) dispatcher.
+        if (result != null) value = result else failed = true
     }
     val shown = bitmap
     when {

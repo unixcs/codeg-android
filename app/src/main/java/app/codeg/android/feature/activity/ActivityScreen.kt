@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -165,9 +164,6 @@ fun ActivityScreen(
     val boardMenu = rememberBoardTrackMenu()
     val colors = CodegTheme.colors
     val listState = rememberLazyListState()
-    // 批v152: the device bar (multi-device) owns the status-bar inset; it is not
-    // rendered for a single device, so this page has to carry the inset itself.
-    val topInset = if (servers.size > 1) Modifier else Modifier.statusBarsPadding()
 
     // Flattened lazy items — one source of truth for rendering, focus registration
     // and scroll indexing. Both modes register (v136): a single-device activity list
@@ -238,9 +234,11 @@ fun ActivityScreen(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        // 批v152: the old title bar (全部/设备名) only repeated the device bar above
-        // and left the right half empty — removed; the bar is the single device cue.
-        Column(Modifier.padding(padding).then(topInset).fillMaxSize()) {
+        // 批v152: the device bar (multi-device) owns the status-bar inset.
+        // fengx.76: the device bar now always renders on device-bearing tabs
+        // (single device → compact bar), so MainShell owns the inset for every
+        // device count and this page no longer adds statusBarsPadding itself.
+        Column(Modifier.padding(padding).fillMaxSize()) {
             // 批v150: the task board and the idea inbox are first-class bottom tabs
             // now (new mandate §一.2). This screen is the WORKBENCH: fixed header
             // (stats / quick entry / 需要处理 preview) over the live feed — the

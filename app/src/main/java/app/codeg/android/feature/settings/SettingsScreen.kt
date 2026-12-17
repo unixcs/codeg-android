@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Difference
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
@@ -108,7 +108,11 @@ private enum class SettingsLeaf(@StringRes val titleRes: Int, val icon: ImageVec
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel(), configSyncViewModel: ConfigSyncViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    viewModel: SettingsViewModel = hiltViewModel(),
+    configSyncViewModel: ConfigSyncViewModel = hiltViewModel(),
+    onManageServers: () -> Unit = {},
+) {
     val colors = CodegTheme.colors
     var leaf by remember { mutableStateOf<SettingsLeaf?>(null) }
     // A second level beneath the Agents leaf: the per-agent config editor.
@@ -137,7 +141,6 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel(), configSyncVie
 
     Scaffold(
         containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
@@ -153,14 +156,16 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel(), configSyncVie
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = colors.textPrimary)
                     }
                 },
-                windowInsets = WindowInsets(0, 0, 0, 0), // device bar in MainShell owns the status-bar inset
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, titleContentColor = colors.textPrimary),
             )
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (leaf) {
-                null -> SettingsRoot(onSelect = { leaf = it; agentDetail = null })
+                null -> SettingsRoot(
+                    onSelect = { leaf = it; agentDetail = null },
+                    onManageServers = onManageServers,
+                )
                 SettingsLeaf.APPEARANCE -> AppearanceSettings(viewModel)
                 SettingsLeaf.LANGUAGE -> LanguageContent()
                 SettingsLeaf.ABOUT -> AboutScreen(viewModel)
@@ -192,9 +197,31 @@ fun SettingsScreen(viewModel: SettingsViewModel = hiltViewModel(), configSyncVie
 }
 
 @Composable
-private fun SettingsRoot(onSelect: (SettingsLeaf) -> Unit) {
+private fun SettingsRoot(onSelect: (SettingsLeaf) -> Unit, onManageServers: () -> Unit) {
     val colors = CodegTheme.colors
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // 设备栏在设置页隐藏后，这里保留设备管理入口（服务端配置 / 迁移二维码 / 添加设备）。
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_servers_entry)) },
+            leadingContent = { SettingsIconBadge(Icons.Rounded.Dns) },
+            trailingContent = {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.textTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            colors = ListItemDefaults.colors(
+                containerColor = Color.Transparent,
+                headlineColor = colors.textPrimary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.bgElevated.copy(alpha = 0.5f))
+                .clickable { onManageServers() },
+        )
         for (group in SettingsLeaf.entries.map { it.groupRes }.distinct()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(group), style = MaterialTheme.typography.labelLarge, color = colors.textTertiary, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))

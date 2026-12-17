@@ -1680,25 +1680,25 @@
     <string name="handoff_no_source">This session is not synced to a server; handoff unavailable</string>
     <!-- v142 config sync -->
     <string name="settings_leaf_config_sync">Server config sync</string>
-    <string name="configsync_intro">Migrate server configs between two phones via encrypted text. Fully local — no network, no server calls.</string>
+    <string name="configsync_intro">Migrate server configs between two phones via plaintext JSON. Pick exactly which devices to export or import. Fully local — no network, no server calls.</string>
     <string name="configsync_export_title">Export server config</string>
-    <string name="configsync_export_desc">Set a one-time temporary password; the encrypted text is copied to the clipboard. The password is not saved — tell it to the other phone in person.</string>
+    <string name="configsync_export_desc">Pick the devices to export; plaintext JSON is copied to the clipboard. The text contains each device\'s token — mind where you paste it.</string>
     <string name="configsync_export_button">Export &amp; copy</string>
-    <string name="configsync_export_done">Encrypted and copied to the clipboard. The clipboard holds ciphertext only, never plaintext tokens; the system or third-party keyboards may retain clipboard content — paste it soon.</string>
+    <string name="configsync_export_done">Exported and copied to the clipboard. The text is plaintext JSON containing device tokens; the system or third-party keyboards may retain clipboard content — paste it soon and clear it afterwards.</string>
     <string name="configsync_import_title">Import server config</string>
-    <string name="configsync_import_desc">Paste the encrypted text exported from the other phone and enter the temporary password to decrypt.</string>
+    <string name="configsync_import_desc">Paste the config text exported from the other phone (old encrypted text is also supported).</string>
     <string name="configsync_import_button">Import from clipboard</string>
     <string name="configsync_password">Temporary password</string>
     <string name="configsync_password_confirm">Repeat temporary password</string>
     <string name="configsync_password_hint">At least 12 characters. Used for this transfer only, never stored. Never reuse a server token as this password.</string>
-    <string name="configsync_paste_hint">Paste encrypted text</string>
+    <string name="configsync_paste_hint">Paste config text</string>
     <string name="configsync_decrypt">Decrypt &amp; preview</string>
-    <string name="configsync_preview_title">About to import these servers (for name conflicts, choose whether to overwrite the local config)</string>
+    <string name="configsync_preview_title">About to import these servers (all selected by default; same-name devices will overwrite local — uncheck to keep)</string>
     <string name="configsync_conflict">Conflicts with local \"%1$s\" — check the box to use the imported config</string>
     <string name="configsync_new_server">New device, will be added</string>
     <string name="configsync_apply">Import</string>
-    <string name="configsync_clipboard_note">Security note: the encrypted text contains no plaintext tokens; the clipboard may be retained by the system or keyboards — clear it manually afterwards.</string>
-    <string name="configsync_export_skipped">%1$d server(s) skipped at export for missing tokens; their configs are NOT in this ciphertext.</string>
+    <string name="configsync_clipboard_note">Security note: the exported plaintext JSON contains device tokens; the clipboard may be retained by the system or keyboards — clear it manually afterwards.</string>
+    <string name="configsync_export_skipped">%1$d server(s) without tokens were not exported; their configs are NOT in this export.</string>
     <string name="task_empty_no_devices">No devices yet — add one in Settings first.</string>
     <string name="task_empty_hint">Tasks you create (or dispatch from Ideas) show up here — plus any session you add to the board.</string>
     <string name="dispatch_pending_note">Submitting — waiting for the server receipt.</string>
@@ -1754,7 +1754,7 @@
     <string name="migrate_qr_auto_note">The code carries device tokens. It hides itself when the countdown ends — show it only to your own phone.</string>
     <string name="migrate_qr_attachments_note">%1$d inbox attachments (images/files) stay on this phone — they are not part of the QR.</string>
     <string name="migrate_qr_skipped_note">%1$d device(s) without a token were not included.</string>
-    <string name="migrate_qr_failed">Couldn\'t build the migration code. Try again.</string>
+    <string name="migrate_qr_failed">Couldn\'t build the migration code: content too large or encoding failed. Remove some inbox cards and try again.</string>
     <!-- 批v174-M2: scan side (new phone) -->
     <string name="migrate_scan_button">Scan to Import</string>
     <string name="migrate_scan_prompt">Point the camera at the QR code on your old phone</string>
@@ -2152,4 +2152,18 @@
     <string name="tags_filter_clear">Clear filter</string>
     <string name="tags_filter_no_tags">No tags yet. Add one from a conversation\'s menu.</string>
     <string name="tags_filter_remove">Remove “%1$s” from the filter</string>
+    <string name="configsync_plain_warning">The export is plaintext JSON containing every device token. Don\'t share it in untrusted places; the clipboard may be retained by the system or keyboards — clear it manually afterwards.</string>
+    <string name="configsync_export_no_token">No token configured — can\'t export</string>
+    <string name="configsync_parse">Parse &amp; preview</string>
+    <string name="configsync_legacy_detected">Old encrypted text detected. Enter the one-time temporary password used then (used once, never stored).</string>
+    <string name="configsync_legacy_password">Temporary password</string>
+    <string name="configsync_overwrite">Will overwrite local \"%1$s\"</string>
+    <string name="configsync_qr_scan_button">Scan to import</string>
+    <string name="ball_action_migrate_scan">Scan QR</string>
+    <string name="migrate_scan_permission_needed">Camera permission is required to scan</string>
+    <string name="migrate_scan_unavailable">Couldn\'t open the scanner — check the camera</string>
+    <string name="migrate_scan_again">Scan again</string>
+    <string name="servers_show_migration_qr">Show migration QR code</string>
+    <string name="settings_servers_entry">Server management</string>
+    <string name="servers_reorder_handle">Long-press to reorder</string>
 </resources>

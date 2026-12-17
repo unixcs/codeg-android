@@ -184,6 +184,12 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch { serverRepository.setIncludeInAll(id, include) }
     }
 
+    /** 批v205 (fengx.76): persist the drag-to-sort device order from the Servers
+     *  screen. Same disk-full guard as the other best-effort persist calls. */
+    fun reorderServers(orderedIds: List<String>) = launchPersist {
+        serverRepository.reorder(orderedIds)
+    }
+
     // 批v153 R5：与 GeneralViewModel.launchPersist 同约定——磁盘满不能让设置
     // 开关崩进程。CE 照抛（规范），其余异常吞（best-effort persist）。
     private fun launchPersist(block: suspend () -> Unit) {

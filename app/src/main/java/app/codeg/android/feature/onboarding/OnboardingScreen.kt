@@ -104,7 +104,14 @@ fun OnboardingScreen(
         )
 
         pendingCode?.let { code ->
-            MigrateScanDialog(code = code, onDismiss = { pendingCode = null })
+            MigrateScanDialog(
+                code = code,
+                onDismiss = { pendingCode = null },
+                onRescan = {
+                    pendingCode = null
+                    scan()
+                },
+            )
         }
     }
 }

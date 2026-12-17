@@ -88,6 +88,19 @@ class ServerStore @Inject constructor(
         }
     }
 
+    /** 批v205 (fengx.76): persist the device-bar order. A single DataStore edit
+     *  re-reads the list atomically — the UI's drag order can race a concurrent
+     *  visibility toggle, and a read-then-upsert loop would clobber it. Never
+     *  touches [SELECTED]: reordering must not change the focused device. */
+    suspend fun reorder(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        dataStore.edit { prefs ->
+            val list = decodeForWrite(prefs)
+            val reordered = reorderProfiles(list, orderedIds)
+            if (reordered != list) prefs[PROFILES] = json.encodeToString(reordered)
+        }
+    }
+
     /** 批v200 (R7 🟡): the Servers screen's HIDE path — flag flip and the
      *  selected-device fallback land in ONE edit. The two-write version
      *  (update, then select) left the shell pointing at a freshly hidden device
@@ -130,7 +143,9 @@ class ServerStore @Inject constructor(
         val raw = prefs[PROFILES] ?: return emptyList()
         return runCatching { json.decodeFromString<List<ServerProfile>>(raw) }.getOrElse {
             if (prefs[PROFILES_QUARANTINE] == null) {
-                android.util.Log.w(TAG, "server_profiles undecodable (${it.message}); quarantined")
+                // Log is a no-op under JVM unit tests (not mocked) — never let
+                // a diagnostic call abort the quarantine.
+                runCatching { android.util.Log.w(TAG, "server_profiles undecodable (${it.message}); quarantined") }
                 prefs[PROFILES_QUARANTINE] = raw
             }
             emptyList()
@@ -143,4 +158,28 @@ class ServerStore @Inject constructor(
         val SELECTED = stringPreferencesKey("selected_server_id")
         val PROFILES_QUARANTINE = stringPreferencesKey("server_profiles_quarantine")
     }
+}
+
+/** 批v205 (fengx.76): pure reorder transform for the drag-to-sort Servers
+ *  screen. Known ids come first in [orderedIds] order (unknown / duplicate ids
+ *  ignored), and any profile the caller omitted keeps its relative position at
+ *  the tail — a partial list (e.g. only visible devices) must never drop the
+ *  hidden ones from storage. Empty input returns [profiles] untouched. */
+internal fun reorderProfiles(
+    profiles: List<ServerProfile>,
+    orderedIds: List<String>,
+): List<ServerProfile> {
+    if (orderedIds.isEmpty() || profiles.size <= 1) return profiles
+    val byId = profiles.associateBy { it.id }
+    val seen = HashSet<String>(orderedIds.size * 2)
+    val ordered = ArrayList<ServerProfile>(profiles.size)
+    for (id in orderedIds) {
+        if (!seen.add(id)) continue
+        byId[id]?.let(ordered::add)
+    }
+    if (ordered.size == profiles.size) return ordered
+    for (profile in profiles) {
+        if (profile.id !in seen) ordered.add(profile)
+    }
+    return ordered
 }

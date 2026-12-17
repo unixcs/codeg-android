@@ -1664,25 +1664,25 @@
     <string name="handoff_no_source">当前会话未同步到服务器，无法交接</string>
     <!-- v142 config sync -->
     <string name="settings_leaf_config_sync">服务器配置同步</string>
-    <string name="configsync_intro">在两台手机之间通过加密文本迁移服务器配置。全程本地完成，不联网、不调用服务器。</string>
+    <string name="configsync_intro">在两台手机之间通过明文 JSON 迁移服务器配置，可自由勾选要导出/导入的设备。全程本地完成，不联网、不调用服务器。</string>
     <string name="configsync_export_title">导出服务器配置</string>
-    <string name="configsync_export_desc">设置一次性临时密码，加密后复制到剪贴板。密码不保存，请当面告知另一台手机。</string>
+    <string name="configsync_export_desc">勾选要导出的设备，生成明文 JSON 并复制到剪贴板。内容包含各设备 Token，请注意分享环境。</string>
     <string name="configsync_export_button">导出并复制</string>
-    <string name="configsync_export_done">已加密并复制到剪贴板。剪贴板中只有密文，不含明文 Token；但系统或第三方键盘可能保留剪贴板内容，建议尽快粘贴使用。</string>
+    <string name="configsync_export_done">已导出并复制到剪贴板。内容为明文 JSON，包含各设备 Token；系统或第三方键盘可能保留剪贴板内容，建议尽快粘贴使用并事后清空剪贴板。</string>
     <string name="configsync_import_title">导入服务器配置</string>
-    <string name="configsync_import_desc">粘贴另一台手机导出的加密文本，输入临时密码解密。</string>
+    <string name="configsync_import_desc">粘贴另一台手机导出的配置文本（也兼容旧版加密文本）。</string>
     <string name="configsync_import_button">从剪贴板导入</string>
     <string name="configsync_password">临时密码</string>
     <string name="configsync_password_confirm">再次输入临时密码</string>
     <string name="configsync_password_hint">至少 12 位。此密码仅本次使用，不保存。请勿使用任何服务器 Token 作为密码。</string>
-    <string name="configsync_paste_hint">粘贴加密文本</string>
+    <string name="configsync_paste_hint">粘贴配置文本</string>
     <string name="configsync_decrypt">解密预览</string>
-    <string name="configsync_preview_title">即将导入以下服务器（同名设备请选择是否用导入配置覆盖本地）</string>
+    <string name="configsync_preview_title">即将导入以下服务器（默认全选，同名设备将覆盖本机，可取消勾选）</string>
     <string name="configsync_conflict">与本地「%1$s」冲突，勾选使用导入配置</string>
     <string name="configsync_new_server">新设备，将新增</string>
     <string name="configsync_apply">确认导入</string>
-    <string name="configsync_clipboard_note">安全提示：加密文本不含明文 Token；剪贴板可能被系统或第三方键盘保留，可事后手动清空。</string>
-    <string name="configsync_export_skipped">%1$d 台服务器因缺少 Token 未导出，本次密文不含其配置。</string>
+    <string name="configsync_clipboard_note">安全提示：导出的明文 JSON 包含各设备 Token；剪贴板可能被系统或第三方键盘保留，可事后手动清空。</string>
+    <string name="configsync_export_skipped">%1$d 台未配置 Token 的设备未导出，本次内容不含其配置。</string>
     <string name="task_empty_no_devices">还没有可用设备，请先到「设置」中添加。</string>
     <string name="task_empty_hint">创建的任务（或从想法派发的任务）会出现在这里；加入看板的会话也会。</string>
     <string name="dispatch_pending_note">已提交，等待服务端回执…</string>
@@ -1737,7 +1737,7 @@
     <string name="migrate_qr_auto_note">二维码内含设备令牌，倒计时结束自动隐藏——只出示给你自己的手机。</string>
     <string name="migrate_qr_attachments_note">收件箱里的 %1$d 个附件（图片/文件）保留在本机，不随二维码迁移。</string>
     <string name="migrate_qr_skipped_note">%1$d 台未配置 Token 的设备未包含在内。</string>
-    <string name="migrate_qr_failed">生成迁移码失败，请重试。</string>
+    <string name="migrate_qr_failed">生成迁移码失败：内容过多或编码失败，请减少收件箱卡片后重试。</string>
     <!-- 批v174-M2: scan side (new phone) -->
     <string name="migrate_scan_button">扫码导入</string>
     <string name="migrate_scan_prompt">对准旧手机上的迁移二维码</string>
@@ -2134,4 +2134,18 @@
     <string name="tags_filter_clear">清除筛选</string>
     <string name="tags_filter_no_tags">还没有标签。可在会话菜单里添加。</string>
     <string name="tags_filter_remove">从筛选中移除「%1$s」</string>
+    <string name="configsync_plain_warning">导出内容为明文 JSON，包含各设备 Token，请勿在不可信环境分享；剪贴板会被系统或键盘保留，可事后手动清空。</string>
+    <string name="configsync_export_no_token">未配置 Token，无法导出</string>
+    <string name="configsync_parse">解析预览</string>
+    <string name="configsync_legacy_detected">检测到旧版加密文本，请输入当时的临时密码解密（仅本次使用，不保存）。</string>
+    <string name="configsync_legacy_password">临时密码</string>
+    <string name="configsync_overwrite">将覆盖本机「%1$s」</string>
+    <string name="configsync_qr_scan_button">扫码导入</string>
+    <string name="ball_action_migrate_scan">扫一扫</string>
+    <string name="migrate_scan_permission_needed">需要相机权限才能扫码</string>
+    <string name="migrate_scan_unavailable">无法启动扫码，请检查相机是否可用</string>
+    <string name="migrate_scan_again">重新扫描</string>
+    <string name="servers_show_migration_qr">出示迁移二维码</string>
+    <string name="settings_servers_entry">服务器管理</string>
+    <string name="servers_reorder_handle">长按拖动排序</string>
 </resources>

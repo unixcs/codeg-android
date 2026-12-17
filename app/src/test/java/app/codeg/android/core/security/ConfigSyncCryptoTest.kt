@@ -64,6 +64,39 @@ class ConfigSyncCryptoTest {
     }
 
     @Test
+    fun `legacy envelope detected even with folded whitespace`() {
+        val env = ConfigSyncCrypto.encrypt("correct horse battery".toCharArray(), plain.toByteArray())
+        val folded = env.chunked(40).joinToString("\n ")
+        assertTrue(ConfigSyncCrypto.isLegacyEnvelope(folded))
+        assertTrue(ConfigSyncCrypto.isLegacyEnvelope("\uFEFF" + env + "\u200b"))
+    }
+
+    @Test
+    fun `plaintext config payload is not treated as legacy envelope`() {
+        assertTrue(!ConfigSyncCrypto.isLegacyEnvelope(plain))
+        assertTrue(!ConfigSyncCrypto.isLegacyEnvelope("  \n" + plain + "\n"))
+        assertTrue(!ConfigSyncCrypto.isLegacyEnvelope("hello"))
+        assertTrue(!ConfigSyncCrypto.isLegacyEnvelope("{}"))
+        assertTrue(!ConfigSyncCrypto.isLegacyEnvelope("""{"format":"codeg-mobile-config","note":"codeg-mobile-encrypted"}"""))
+    }
+
+    @Test
+    fun `legacy envelope with unknown field still detected`() {
+        val env = ConfigSyncCrypto.encrypt("correct horse battery".toCharArray(), plain.toByteArray())
+            .replaceFirst("{", """{"extra":{"nested":1},""")
+        assertTrue(ConfigSyncCrypto.isLegacyEnvelope(env))
+        // decrypt is tolerant of unknown keys too
+        assertArrayEquals(plain.toByteArray(), ConfigSyncCrypto.decrypt("correct horse battery".toCharArray(), env))
+    }
+
+    @Test
+    fun `legacy envelope with wrong field type still detected`() {
+        val env = ConfigSyncCrypto.encrypt("correct horse battery".toCharArray(), plain.toByteArray())
+            .replace("\"version\":1", "\"version\":\"oops\"")
+        assertTrue(ConfigSyncCrypto.isLegacyEnvelope(env))
+    }
+
+    @Test
     fun `hostile kdf parameters rejected`() {
         val env = ConfigSyncCrypto.encrypt("correct horse battery".toCharArray(), plain.toByteArray())
             .replace("\"iterations\":600000", "\"iterations\":99999999")

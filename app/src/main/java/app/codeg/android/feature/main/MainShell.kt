@@ -9,12 +9,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.outlined.Bolt
@@ -100,6 +103,8 @@ import app.codeg.android.feature.quick.QuickIdeaSheet
 import app.codeg.android.feature.quick.QuickNewSessionSheet
 import app.codeg.android.feature.quick.QuickSaveSheet
 import app.codeg.android.feature.settings.MigrateQrScreen
+import app.codeg.android.feature.settings.MigrateScanDialog
+import app.codeg.android.feature.settings.rememberMigrateScan
 import app.codeg.android.feature.quick.QuickTaskSheet
 import app.codeg.android.feature.quick.RecentSessionPickerSheet
 import app.codeg.android.feature.search.SearchScreen
@@ -376,13 +381,20 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // 批v152: keyed off ALL tab routes, not just the visible ones — a tab hidden
     // from the bar can still be pushed (workbench quick entry / ball action) and
     // that screen must keep its device bar + status-bar inset.
-    val barBearingRoutes = remember {
-        HomeTab.entries.map { it.route }.toSet() + setOf(ROUTE_FOLDERS, ROUTE_SEARCH)
+    // 批v205 (fengx.76): Inbox and Settings opt out — their device row was inert
+    // (the Inbox toolbar is the real header; Settings is a configuration page)
+    // and just cost vertical space. Every other tab/list surface keeps the bar so
+    // device switching and the Settings gear stay reachable.
+    val deviceBarRoutes = remember {
+        HomeTab.entries
+            .filter { it != HomeTab.INBOX && it != HomeTab.SETTINGS }
+            .map { it.route }
+            .toSet() + setOf(ROUTE_FOLDERS, ROUTE_SEARCH)
     }
     // Routes whose list registers a focus ring for the ball cycle/open gestures —
     // every tab surface (Activity and Chats are the only registering lists;
     // Folders/Search/Settings never did).
-    // 批v153: keyed off ALL tab routes like barBearingRoutes above — the visible-only
+    // 批v153: keyed off ALL tab routes like deviceBarRoutes above — the visible-only
     // set silently degraded the ball's cycle/open ring on hidden-tab screens (they
     // fell back to the last-owner path instead of the list in front of the user).
     // CHATS needed the explicit + back when v150 demoted it; it's a real tab again.
@@ -436,6 +448,11 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // Dialog is a separate window, so it joins closeQuickSheets' one-sheet-
     // at-a-time mutex like the five quick sheets.
     var showMigrateQr by rememberSaveable { mutableStateOf(false) }
+    // 批v205 (fengx.76): scan-to-import from the floating ball. Like the other
+    // migrated-code holders this stays in composition state only — never in the
+    // saved-instance Bundle (the scanned payload can contain server tokens).
+    var pendingScanCode by remember { mutableStateOf<String?>(null) }
+    val launchMigrateScan = rememberMigrateScan { pendingScanCode = it }
     // 每次打开快照一个 token：派发/保存的完成回调可能在 sheet 被关掉、又被重新
     // 打开之后才迟到（VM 协程持有旧闭包）。旧 token 与当前不一致时只弹回执，
     // 不关掉用户刚打开的新 sheet。两个 sheet 分开计数——共用计数器时后开的会
@@ -608,7 +625,7 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         // 批v150: the invariant surface is the four tabs PLUS the demoted list
         // pushes — a Chats/Folders/Search screen is still a list surface where a
         // stale filter would silently narrow the rows.
-        if (currentRoute in barBearingRoutes) {
+        if (currentRoute in deviceBarRoutes) {
             val aggregateOn = (currentRoute == HomeTab.ACTIVITY.route && activityAll) ||
                 (currentRoute == ROUTE_CHATS && chatsAll) ||
                 (currentRoute == ROUTE_SEARCH && searchAll)
@@ -767,6 +784,7 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     // surfaces once the mode card flipped them to 项目. Chips honor the aggregate
     // hidden set (long-press hide) + the settings order / count sort.
     val projectMode = appSettings.sessionChipMode == SESSION_CHIP_PROJECTS &&
+        servers.size > 1 &&
         (currentRoute == HomeTab.ACTIVITY.route || currentRoute == ROUTE_CHATS)
     val projectChips = if (projectMode) {
         orderedProjectChips(
@@ -788,7 +806,7 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         else -> projectChips.indexOfFirst { it.id == activeProjectId } + 1
     }
     val swipeModifier = if (!wide && ((showBottomBar && currentTabIndex >= 0) ||
-            (deviceSwipeOn && currentRoute in barBearingRoutes))
+            (deviceSwipeOn && currentRoute in deviceBarRoutes))
     ) {
         Modifier.tabSwipeNavigation(enabled = true) { direction ->
             val step = if (direction == SwipeDirection.NEXT) 1 else -1
@@ -1132,6 +1150,7 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         showQuickNewSession = false
         showQuickSave = false
         showMigrateQr = false
+        pendingScanCode = null
     }
 
     val onBallAction: (String) -> Unit = { id ->
@@ -1155,6 +1174,8 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
             "quickSave" -> { closeQuickSheets(); showQuickSave = true }
             // 批v174: the QR migration screen — one code for the new phone.
             "migrateQr" -> { closeQuickSheets(); showMigrateQr = true }
+            // 批v205 (fengx.76): scan the old phone's migration / connect code.
+            "migrateScan" -> { closeQuickSheets(); launchMigrateScan() }
             // 批v152: Chats is a tab again — the ball entry goes through enterTab
             // (All-devices on entry); folders/search stay pushes. 批v160: the ball
             // is free navigation — never records, clears any pending return.
@@ -1335,17 +1356,19 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
     ) { padding ->
         // Only intercept scroll when the bottom bar is actually shown (a tab route on a
         // narrow screen); the side rail and full-screen routes don't hide-on-scroll.
-        // 批v151: the device-swipe gesture ALSO rides the three demoted list pushes
-        // (barBearingRoutes) — they have no bottom bar, but swiping devices there is
+        // 批v151: the device-swipe gesture ALSO rides the demoted list pushes
+        // (deviceBarRoutes) — they have no bottom bar, but swiping devices there is
         // the whole point (mandate §四); they just skip the bar-hide nested scroll.
         val contentModifier =
             if (showBottomBar && !wide) Modifier.nestedScroll(barConnection).then(swipeModifier)
-            else if (!wide && currentRoute in barBearingRoutes) swipeModifier
+            else if (!wide && currentRoute in deviceBarRoutes) swipeModifier
             else Modifier
-        // The app-global device bar rides above every tab's content (hidden on
-        // full-screen routes and for single-server setups, where there is nothing
-        // to switch). It owns the status-bar inset; each tab's TopAppBar is told
-        // to stop applying it too (windowInsets zeroed) so the height isn't doubled.
+        // The app-global device bar rides above every bar-bearing surface. It owns
+        // the status-bar inset (each tab's TopAppBar zeroes its own inset so the
+        // height isn't doubled). 批v205 (fengx.76): single-device setups keep a
+        // compact device+gear bar; Inbox/Settings hide the bar; when the list is
+        // empty the spacer still reserves the status-bar inset so zero-inset
+        // pages underneath aren't drawn under the clock.
         androidx.compose.foundation.layout.Column(
             // consumeWindowInsets (批v151 审查修正)：shell 底栏已吃掉底部系统
             // inset——不消费的话，内容里的 navigationBarsPadding（如收件箱底部
@@ -1356,7 +1379,8 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
             // 批v150: bar-bearing surfaces are the four tabs PLUS the demoted list
             // pushes (review 修订①) — those three screens have no in-screen device
             // selector, and the aggregate chats list lives behind the All chip.
-            if (currentRoute in barBearingRoutes && servers.size > 1) {
+            if (currentRoute in deviceBarRoutes) {
+                if (servers.isNotEmpty()) {
                 GlobalDeviceBar(
                     servers = servers,
                     selectedId = selectedProfile?.id,
@@ -1485,7 +1509,10 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                             else -> {}
                         }
                     },
-                )
+                    )
+                } else {
+                    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars))
+                }
             }
             androidx.compose.foundation.layout.Row {
                 if (showBottomBar && wide) CodegNavRail(currentRoute, homeTabs, { tab -> freeTab(tab) })
@@ -1683,7 +1710,7 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                 }
             }
             composable(HomeTab.SETTINGS.route) {
-                SettingsScreen()
+                SettingsScreen(onManageServers = { nav.navigate(ROUTE_SERVERS) })
             }
             // 批v150: the inbox and the task board are promoted from the Activity
             // tab's sub-pages to first-class tabs (new mandate §一.2). Same hosts,
@@ -1845,6 +1872,8 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
                     // (query-param decode) on every edit tap; encode like the
                     // three sibling call sites already do.
                     onEdit = { id -> nav.navigate("$ROUTE_EDITOR?serverId=${android.net.Uri.encode(id)}") },
+                    onShowMigrateQr = { showMigrateQr = true },
+                    onReorder = appViewModel::reorderServers,
                     onBack = { nav.popBackStack() },
                 )
             }
@@ -1973,6 +2002,19 @@ fun MainShell(appViewModel: AppViewModel, servers: List<ServerProfile>) {
         // placing it here just piggybacks on the shell's composition.
         if (showMigrateQr) {
             MigrateQrScreen(onDismiss = { showMigrateQr = false })
+        }
+        // 批v205 (fengx.76): scanned migration / connect code from the ball (or
+        // any future shell-level caller). Same Dialog-hosted pipeline as the
+        // Servers / Config-sync entries.
+        pendingScanCode?.let { code ->
+            MigrateScanDialog(
+                code = code,
+                onDismiss = { pendingScanCode = null },
+                onRescan = {
+                    pendingScanCode = null
+                    launchMigrateScan()
+                },
+            )
         }
         if (showQuickSave) {
             QuickSaveSheet(onDismiss = { showQuickSave = false })

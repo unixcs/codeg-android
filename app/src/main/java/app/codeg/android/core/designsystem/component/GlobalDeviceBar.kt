@@ -71,8 +71,11 @@ import app.codeg.android.core.designsystem.theme.CodegTheme
  * passes [showAll] — batch v132: Activity AND Chats, where it opens the project
  * filter sheet), so it can never promise a view the current tab can't show.
  *
- * Rendered by [MainShell] only when the bottom bar is shown (tab routes) and more
- * than one server exists — single-device setups get nothing to switch.
+ * Rendered by [MainShell] on every bar-bearing route once at least one server
+ * exists (批v205 / fengx.76): two or more devices get the full All + device
+ * switching row, a single device gets a compact row (device chip + manage gear)
+ * so the Servers screen and its "add another device" path stay reachable. The
+ * Inbox and Settings surfaces hide the bar outright.
  */
 data class DeviceChipColor(val label: String, val color: Color)
 
@@ -139,6 +142,50 @@ fun GlobalDeviceBar(
             .background(colors.bg.copy(alpha = 0.96f))
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
+        if (servers.size == 1) {
+            // 批v205 (fengx.76): single-device setups used to render nothing,
+            // which also removed the only gear entry into Servers after the
+            // first device was added (a dead end). Keep the bar: one selected
+            // device chip + the trailing manage gear, no All / project mode.
+            val only = servers[0]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DeviceChip(
+                    isSelected = true,
+                    leading = { iconTint ->
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(deviceBadgeColor(only.name)),
+                        )
+                    },
+                    onClick = { onSelectServer(only.id) },
+                ) {
+                    Text(
+                        text = only.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onManageServers) {
+                    Icon(
+                        Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.devicebar_manage),
+                        tint = colors.textTertiary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        } else {
         androidx.compose.foundation.lazy.LazyRow(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -301,13 +348,14 @@ fun GlobalDeviceBar(
                 }
             }
         }
+        }
         HorizontalHairline()
     }
 
     // Long-press target: one switch + the manage entry (batch v137). Kept as a
     // sheet (not a dialog) so the device bar's context stays visible behind it.
     val skipTarget = servers.firstOrNull { it.id == skipTargetId }
-    skipTarget?.let { target ->
+    if (servers.size > 1) skipTarget?.let { target ->
         ModalBottomSheet(onDismissRequest = { skipTargetId = null }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
                 Text(
