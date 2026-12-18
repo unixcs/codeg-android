@@ -2,6 +2,7 @@ package app.codeg.android.feature.sessiondetail.timeline
 
 import app.codeg.android.core.model.AgentType
 import app.codeg.android.core.model.ContentBlock
+import app.codeg.android.core.model.ImageData
 import app.codeg.android.core.model.MessageTurn
 import app.codeg.android.core.model.TurnRole
 import app.codeg.android.core.model.TurnUsage
@@ -24,6 +25,8 @@ class TranscriptTimelineTest {
 
     private fun assistant(id: String, blocks: List<ContentBlock>, usage: TurnUsage? = null) =
         MessageTurn(id, TurnRole.ASSISTANT, blocks, Instant.EPOCH, usage = usage)
+
+    private fun img(data: String) = ImageData(data = data)
 
     @Test
     fun `the rail terminates at its endpoints`() {
@@ -254,6 +257,120 @@ class TranscriptTimelineTest {
         )
         val nodes = TranscriptTimeline.build(turns, emptyList(), null, agent)
         assertEquals(0, nodes.count { it.content is NodeContent.System })
+    }
+
+    @Test
+    fun `persisted tool result images become image nodes with stable indices`() {
+        val blocks = listOf(
+            ContentBlock.ToolUse("t1", "Read", """{"file_path":"/tmp/shots/page-capture.png"}"""),
+            ContentBlock.ToolResult("t1", "ok", false, listOf(img("A"), img("B"))),
+        )
+        val nodes = TranscriptTimeline.build(
+            listOf(user("u1", "截图"), assistant("a1", blocks)),
+            emptyList(),
+            null,
+            agent,
+        )
+        val images = nodes.filter { it.content is NodeContent.Image }
+        assertEquals(2, images.size)
+        assertEquals(listOf("a1#0", "a1#1"), images.map { it.id })
+        val first = images[0].content as NodeContent.Image
+        val second = images[1].content as NodeContent.Image
+        assertEquals("A", first.image?.data)
+        assertEquals("B", second.image?.data)
+        assertEquals("Page Capture", first.label)
+        assertEquals("Page Capture", second.label)
+        assertEquals("ok", first.outputText)
+        assertEquals(null, second.outputText)
+        assertEquals(0, nodes.count { it.content is NodeContent.Tool || it.content is NodeContent.ToolGroup })
+    }
+
+    @Test
+    fun `live image generation without frames renders a pending placeholder`() {
+        val b = LiveTurnBuilder("live-1")
+        b.upsertToolCall("img1", "Image generation", "other", "in_progress", null, null, "draw a cat", null, null)
+        val nodes = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+        val node = nodes.single { it.content is NodeContent.Image }
+        assertEquals("live-1#0", node.id)
+        val content = node.content as NodeContent.Image
+        assertEquals(null, content.image)
+        assertEquals("draw a cat", content.caption)
+        assertEquals(null, content.label)
+        assertEquals("in_progress", content.status)
+        assertTrue(nodes.none { it.id == "tool-img1" })
+    }
+
+    @Test
+    fun `live image generation completed without frames renders a failed placeholder`() {
+        val b = LiveTurnBuilder("live-1")
+        b.upsertToolCall("img1", "Image generation", "other", "in_progress", null, null, "draw a cat", null, null)
+        b.updateToolCall(
+            "img1", title = null, status = "completed", rawInput = null, rawOutput = null,
+            content = null, append = false,
+        )
+        val content = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+            .single { it.content is NodeContent.Image }.content as NodeContent.Image
+        assertEquals(null, content.image)
+        assertEquals("completed", content.status)
+        assertEquals("draw a cat", content.caption)
+    }
+
+    @Test
+    fun `live image generation frames render image nodes without a tool card`() {
+        val b = LiveTurnBuilder("live-1")
+        b.upsertToolCall(
+            "img1",
+            "Image generation",
+            "other",
+            "completed",
+            null,
+            null,
+            "Revised prompt: a tidy cat",
+            null,
+            listOf(img("cat")),
+        )
+        val nodes = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+        val content = nodes.single { it.content is NodeContent.Image }.content as NodeContent.Image
+        assertEquals("cat", content.image?.data)
+        assertEquals("a tidy cat", content.caption)
+        assertEquals(null, content.label)
+        assertEquals("completed", content.status)
+        assertEquals(null, content.outputText)
+        assertTrue(nodes.none { it.id == "tool-img1" })
+    }
+
+    @Test
+    fun `live image generation with an explicit empty image list stays a placeholder`() {
+        val b = LiveTurnBuilder("live-1")
+        b.upsertToolCall("img1", "Image generation", "other", "in_progress", null, null, null, null, emptyList())
+        val content = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+            .single { it.content is NodeContent.Image }.content as NodeContent.Image
+        assertEquals(null, content.image)
+        assertEquals("in_progress", content.status)
+    }
+
+    @Test
+    fun `live ordinary tool with attached images renders an image node`() {
+        val b = LiveTurnBuilder("live-1")
+        b.upsertToolCall(
+            "r1",
+            "Read",
+            "read",
+            "completed",
+            """{"file_path":"/tmp/shots/page-capture.png"}""",
+            null,
+            "ok",
+            null,
+            listOf(img("A")),
+        )
+        val nodes = TranscriptTimeline.build(emptyList(), emptyList(), b.snapshot(), agent)
+        val content = nodes.single { it.content is NodeContent.Image }.content as NodeContent.Image
+        assertEquals("A", content.image?.data)
+        assertEquals("Page Capture", content.label)
+        assertEquals("completed", content.status)
+        assertEquals("ok", content.outputText)
+        assertEquals(null, content.caption)
+        assertTrue(nodes.none { it.id == "tool-r1" })
     }
 
     @Test

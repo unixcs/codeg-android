@@ -205,6 +205,88 @@ class AcpEventTest {
     }
 
     @Test
+    fun `tool call decodes inline images`() {
+        val e = event(
+            """{"type":"tool_call","tool_call_id":"t1","title":"Image generation","kind":"other",
+               "status":"completed","images":[
+                 {"data":"aGk=","mime_type":"image/png","uri":"file:///tmp/a.png"}]}""",
+        ) as AcpEvent.ToolCall
+        assertEquals(
+            listOf(ImageData(data = "aGk=", mimeType = "image/png", uri = "file:///tmp/a.png")),
+            e.images,
+        )
+        // Absent key ⇒ null (= "unchanged" on an update), distinct from [].
+        val bare = event("""{"type":"tool_call","tool_call_id":"t1","title":"Read"}""") as AcpEvent.ToolCall
+        assertEquals(null, bare.images)
+        val empty = event("""{"type":"tool_call","tool_call_id":"t1","images":[]}""") as AcpEvent.ToolCall
+        assertEquals(emptyList<ImageData>(), empty.images)
+    }
+
+    @Test
+    fun `tool call update carries or omits images`() {
+        val e = event(
+            """{"type":"tool_call_update","tool_call_id":"t1","status":"completed",
+               "images":[{"data":"d28=","mime_type":"image/webp"},{"data":"aGk="}]}""",
+        ) as AcpEvent.ToolCallUpdate
+        assertEquals(
+            listOf(
+                ImageData(data = "d28=", mimeType = "image/webp", uri = null),
+                ImageData(data = "aGk=", mimeType = "image/png", uri = null),
+            ),
+            e.images,
+        )
+        val absent = event("""{"type":"tool_call_update","tool_call_id":"t1","status":"completed"}""") as AcpEvent.ToolCallUpdate
+        assertEquals(null, absent.images)
+        val empty = event("""{"type":"tool_call_update","tool_call_id":"t1","images":[]}""") as AcpEvent.ToolCallUpdate
+        assertEquals(emptyList<ImageData>(), empty.images)
+    }
+
+    @Test
+    fun `tool call state snapshot decodes images`() {
+        val withImages = ToolCallStateSnapshot.fromWire(
+            obj(
+                """{"id":"t1","kind":"read","label":"Read","status":"completed",
+                   "images":[{"data":"aGk=","mime_type":"image/png"},
+                             {"data":"d28=","mime_type":"image/webp","uri":"u"}]}""",
+            ),
+        )
+        assertEquals(
+            listOf(
+                ImageData(data = "aGk=", mimeType = "image/png", uri = null),
+                ImageData(data = "d28=", mimeType = "image/webp", uri = "u"),
+            ),
+            withImages.images,
+        )
+        val bare = ToolCallStateSnapshot.fromWire(
+            obj("""{"id":"t1","kind":"read","label":"Read","status":"completed"}"""),
+        )
+        assertEquals(emptyList<ImageData>(), bare.images)
+        val empty = ToolCallStateSnapshot.fromWire(
+            obj("""{"id":"t1","kind":"read","label":"Read","status":"completed","images":[]}"""),
+        )
+        assertEquals(emptyList<ImageData>(), empty.images)
+    }
+
+    @Test
+    fun `snapshot active tool calls keep their images`() {
+        val snap = LiveSessionSnapshot.fromWire(
+            obj(
+                """{"connection_id":"c1","active_tool_calls":[
+                   {"id":"t1","kind":"other","label":"Image generation","status":"completed",
+                    "images":[{"data":"aGk=","mime_type":"image/png"}]},
+                   {"id":"t2","kind":"read","label":"Read","status":"in_progress"}]}""",
+            ),
+            json,
+        )
+        assertEquals(2, snap.activeToolCalls.size)
+        assertEquals(
+            listOf(ImageData(data = "aGk=", mimeType = "image/png", uri = null)),
+            snap.activeToolCalls[0].images,
+        )
+        assertEquals(emptyList<ImageData>(), snap.activeToolCalls[1].images)
+    }
+
+    @Test
     fun `plan approval decision serializes snake_case`() {
         assertEquals("request_changes", PlanApprovalDecision.REQUEST_CHANGES.wire)
         assertEquals(

@@ -72,9 +72,10 @@ sealed interface AcpEvent {
         val rawInput: String?,
         val rawOutput: String?,
         val meta: JsonObject? = null,
+        val images: List<ImageData>? = null,
     ) : AcpEvent
-    /** A null [meta] means "unchanged" (the server omits the key), NOT "cleared" —
-     *  see `LiveTurnBuilder`'s replace-on-update handling. */
+    /** A null [meta]/[images] means "unchanged" (the server omits the key), NOT
+     *  "cleared" — see `LiveTurnBuilder`'s replace-on-update handling. */
     data class ToolCallUpdate(
         val id: String,
         val title: String?,
@@ -84,6 +85,7 @@ sealed interface AcpEvent {
         val rawOutput: String?,
         val append: Boolean,
         val meta: JsonObject? = null,
+        val images: List<ImageData>? = null,
     ) : AcpEvent
     data class TurnComplete(val stopReason: String) : AcpEvent
     data class SessionStarted(val sessionId: String) : AcpEvent
@@ -158,6 +160,7 @@ sealed interface AcpEvent {
                     rawInput = obj.stringOrNull("raw_input"),
                     rawOutput = obj.stringOrNull("raw_output"),
                     meta = obj.objectOrNull("meta"),
+                    images = obj.imagesOrNull(),
                 )
                 "tool_call_update" -> ToolCallUpdate(
                     id = obj.stringOrNull("tool_call_id").orEmpty(),
@@ -168,6 +171,7 @@ sealed interface AcpEvent {
                     rawOutput = obj.stringOrNull("raw_output"),
                     append = obj.boolOrNull("raw_output_append") ?: false,
                     meta = obj.objectOrNull("meta"),
+                    images = obj.imagesOrNull(),
                 )
                 "turn_complete" -> TurnComplete(obj.stringOrNull("stop_reason") ?: "end_turn")
                 "session_started" -> SessionStarted(obj.stringOrNull("session_id").orEmpty())
@@ -434,6 +438,7 @@ data class ToolCallStateSnapshot(
     val content: String?,
     /** The agent's opaque ACP metadata, as on the live event path. */
     val meta: JsonObject? = null,
+    val images: List<ImageData> = emptyList(),
 ) {
     /** The agent's argument JSON as a preview string (matches the event path's
      *  `raw_input`, which already arrives as a string). */
@@ -479,8 +484,16 @@ data class ToolCallStateSnapshot(
                 output = obj["output"],
                 content = obj.stringOrNull("content"),
                 meta = obj.objectOrNull("meta"),
+                images = obj.imagesOrNull() ?: emptyList(),
             )
     }
+}
+
+/** Decode a top-level `images` array. Missing key / JSON null → null (the
+ *  replace-on-update "keep existing" signal); an empty array → emptyList(). */
+private fun JsonObject.imagesOrNull(): List<ImageData>? {
+    val arr = this["images"] as? JsonArray ?: return null
+    return arr.mapNotNull { (it as? JsonObject)?.let(::imageDataFromWire) }
 }
 
 /** Pending permission carried by a snapshot (Rust `PendingPermissionState`). */

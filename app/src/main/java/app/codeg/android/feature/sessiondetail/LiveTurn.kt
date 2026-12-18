@@ -1,6 +1,7 @@
 package app.codeg.android.feature.sessiondetail
 
 import app.codeg.android.core.model.ContentBlock
+import app.codeg.android.core.model.ImageData
 import app.codeg.android.core.model.LiveContentBlockSnapshot
 import app.codeg.android.core.model.LiveSessionSnapshot
 import app.codeg.android.core.model.MessageTurn
@@ -32,6 +33,9 @@ data class LiveToolCallState(
     /** False while the call's arguments are still streaming via updates — the card
      *  title holds at the announced name instead of re-deriving from partial args. */
     val argsSettled: Boolean = true,
+    /** Inline images attached by the agent (image generation frames, Read of a
+     *  PNG, screenshots) — replaced wholesale by an update that carries them. */
+    val images: List<ImageData> = emptyList(),
 ) {
     val isFinished: Boolean
         get() = status in TERMINAL_TOOL_STATUSES
@@ -97,6 +101,7 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
         val rawOutput: StringBuilder,
         var content: String?,
         var meta: JsonObject?,
+        var images: List<ImageData>,
         // False while the call's arguments are still streaming in via updates
         // (CodeBuddy re-sends the accumulated JSON on every tool_call_update), so
         // the card title holds at the agent's announced name instead of being
@@ -143,6 +148,7 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
         rawOutput: String?,
         content: String?,
         meta: JsonObject? = null,
+        images: List<ImageData>? = null,
     ) {
         val existing = toolIndex[id]
         if (existing != null) {
@@ -156,6 +162,9 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
             // all preserves what the call was announced with (codex sends the
             // compaction tag once, on the opening `tool_call`).
             if (meta != null) existing.meta = meta
+            // Same replace-on-update contract as `meta`: null keeps the images
+            // already announced, an explicit (possibly empty) list replaces them.
+            if (images != null) existing.images = images
             existing.argsSettled = true
         } else {
             val call = ToolBuilder(
@@ -167,6 +176,7 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
                 rawOutput = StringBuilder(rawOutput ?: ""),
                 content = content,
                 meta = meta,
+                images = images ?: emptyList(),
                 argsSettled = true,
             )
             toolIndex[id] = call
@@ -183,10 +193,11 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
         content: String?,
         append: Boolean,
         meta: JsonObject? = null,
+        images: List<ImageData>? = null,
     ) {
         val call = toolIndex[id]
         if (call == null) {
-            upsertToolCall(id, title ?: "", "", status ?: "", rawInput, rawOutput, content, meta)
+            upsertToolCall(id, title ?: "", "", status ?: "", rawInput, rawOutput, content, meta, images)
             return
         }
         if (!title.isNullOrEmpty()) call.title = title
@@ -206,6 +217,7 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
             if (append) appendCapped(call.rawOutput, rawOutput) else { call.rawOutput.setLength(0); call.rawOutput.append(rawOutput) }
         }
         if (meta != null) call.meta = meta
+        if (images != null) call.images = images
     }
 
     private fun appendCapped(builder: StringBuilder, delta: String) {
@@ -266,6 +278,7 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
             rawOutput = call.outputText.ifEmpty { null },
             content = call.content,
             meta = call.meta,
+            images = call.images,
         )
     }
 
@@ -299,6 +312,7 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
                         content = seg.call.content,
                         meta = seg.call.meta,
                         argsSettled = seg.call.argsSettled,
+                        images = seg.call.images,
                     ),
                 )
             }
@@ -333,7 +347,14 @@ class LiveTurnBuilder(val id: String = "live-${java.util.UUID.randomUUID()}") {
                 is Seg.Tool -> {
                     blocks.add(ContentBlock.ToolUse(seg.call.id, seg.call.title, seg.call.rawInput, seg.call.meta))
                     val output = seg.call.rawOutput.toString().ifEmpty { seg.call.content }
-                    blocks.add(ContentBlock.ToolResult(seg.call.id, output, LiveToolCallState(seg.call.id, "", "", seg.call.status, null, "", null).isError))
+                    blocks.add(
+                        ContentBlock.ToolResult(
+                            id = seg.call.id,
+                            outputPreview = output,
+                            isError = LiveToolCallState(seg.call.id, "", "", seg.call.status, null, "", null).isError,
+                            images = seg.call.images,
+                        ),
+                    )
                 }
                 is Seg.Steer -> {
                     closePart()

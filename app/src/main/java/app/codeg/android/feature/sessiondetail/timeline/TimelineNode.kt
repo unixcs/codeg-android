@@ -14,6 +14,7 @@ import app.codeg.android.feature.sessiondetail.LiveSegment
 import app.codeg.android.feature.sessiondetail.STEER_TURN_PREFIX
 import app.codeg.android.feature.sessiondetail.rendering.CodeBuddyCompact
 import app.codeg.android.feature.sessiondetail.rendering.ContextCompaction
+import app.codeg.android.feature.sessiondetail.rendering.ImageToolCard
 import app.codeg.android.feature.sessiondetail.LiveToolCallState
 import app.codeg.android.feature.sessiondetail.LiveTurnState
 import app.codeg.android.feature.sessiondetail.rendering.MessageRender
@@ -37,7 +38,13 @@ sealed interface NodeContent {
     data class Reasoning(val text: String, val streaming: Boolean = false) : NodeContent
     data class Tool(val vm: ToolCallVM) : NodeContent
     data class ToolGroup(val items: List<ToolCallVM>, val streaming: Boolean) : NodeContent
-    data class Image(val image: ImageData, val caption: String?) : NodeContent
+    data class Image(
+        val image: ImageData?,
+        val caption: String?,
+        val label: String? = null,
+        val status: String? = null,
+        val outputText: String? = null,
+    ) : NodeContent
     /** A context-compaction boundary — rendered as a chrome-less divider, not a card.
      *  Token counts are Grok-only (codex sends none). */
     data class Compaction(val before: Int?, val after: Int?, val running: Boolean) : NodeContent
@@ -335,6 +342,41 @@ object TranscriptTimeline {
                 is LiveSegment.Tool -> if (ContextCompaction.matches(seg.call.meta)) {
                     val (before, after) = ContextCompaction.tokens(seg.call.meta)
                     parts.add(RenderPart.Compaction(before, after, !seg.call.isFinished))
+                } else if (ImageToolCard.isImageGenerationToolCall(seg.call.title, seg.call.images)) {
+                    val status = ImageToolCard.narrowToolCallStatus(seg.call.status)
+                    val label = ImageToolCard.imageCardLabel(
+                        title = seg.call.title,
+                        toolName = null,
+                        input = seg.call.rawInput,
+                    )
+                    val text = ImageToolCard.imageCardText(
+                        title = seg.call.title,
+                        content = seg.call.content,
+                    )
+                    val images = ImageToolCard.validImages(seg.call.images)
+                    if (images.isNotEmpty()) {
+                        images.forEachIndexed { i, img ->
+                            parts.add(
+                                RenderPart.Image(
+                                    image = img,
+                                    caption = text.revisedPrompt,
+                                    label = label,
+                                    status = status,
+                                    outputText = if (i == 0) text.outputText else null,
+                                ),
+                            )
+                        }
+                    } else {
+                        parts.add(
+                            RenderPart.Image(
+                                image = null,
+                                caption = text.revisedPrompt,
+                                label = label,
+                                status = status,
+                                outputText = text.outputText,
+                            ),
+                        )
+                    }
                 } else {
                     parts.add(RenderPart.Tool(seg.call.toVM()))
                 }
@@ -368,7 +410,13 @@ object TranscriptTimeline {
                 val gid = part.items.firstOrNull()?.let { "tool-${it.id}" } ?: base
                 listOf(TimelineNode(gid, NodeContent.ToolGroup(part.items, part.streaming), agent))
             }
-            is RenderPart.Image -> listOf(TimelineNode(base, NodeContent.Image(part.image, part.caption), agent))
+            is RenderPart.Image -> listOf(
+                TimelineNode(
+                    base,
+                    NodeContent.Image(part.image, part.caption, part.label, part.status, part.outputText),
+                    agent,
+                ),
+            )
             is RenderPart.Compaction ->
                 listOf(TimelineNode(base, NodeContent.Compaction(part.before, part.after, part.running), agent))
             is RenderPart.Unknown -> listOf(TimelineNode(base, NodeContent.Unsupported(part.type), agent))

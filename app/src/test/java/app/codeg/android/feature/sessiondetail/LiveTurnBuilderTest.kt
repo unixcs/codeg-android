@@ -1,6 +1,11 @@
 package app.codeg.android.feature.sessiondetail
 
 import app.codeg.android.core.model.ContentBlock
+import app.codeg.android.core.model.ImageData
+import app.codeg.android.core.model.LiveContentBlockSnapshot
+import app.codeg.android.core.model.LiveMessageSnapshot
+import app.codeg.android.core.model.LiveSessionSnapshot
+import app.codeg.android.core.model.ToolCallStateSnapshot
 import app.codeg.android.core.model.TurnRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +135,112 @@ class LiveTurnBuilderTest {
         assertEquals(TurnRole.ASSISTANT, turns[2].role)
         assertEquals("steer-n2", turns[3].id)
         assertEquals("live-1-2", turns[4].id)
+    }
+
+    private fun toolImages(b: LiveTurnBuilder, id: String): List<ImageData> =
+        (b.snapshot().segments.single { it is LiveSegment.Tool && it.call.id == id } as LiveSegment.Tool).call.images
+
+    @Test
+    fun `upsertToolCall carries images and replaces them on a later announce`() {
+        val b = LiveTurnBuilder("t")
+        val a = ImageData("A")
+        val c = ImageData("C")
+        b.upsertToolCall("id1", "Read", "read", "in_progress", null, null, null, images = listOf(a))
+        assertEquals(listOf(a), toolImages(b, "id1"))
+        b.upsertToolCall("id1", "Read", "read", "completed", null, null, null, images = listOf(c))
+        assertEquals(listOf(c), toolImages(b, "id1"))
+        // Absent images on a re-announce keep what was already stored.
+        b.upsertToolCall("id1", "Read", "read", "completed", null, null, null, images = null)
+        assertEquals(listOf(c), toolImages(b, "id1"))
+        // An explicit empty array clears them.
+        b.upsertToolCall("id1", "Read", "read", "completed", null, null, null, images = emptyList())
+        assertEquals(emptyList<ImageData>(), toolImages(b, "id1"))
+    }
+
+    @Test
+    fun `updateToolCall replaces keeps or clears images`() {
+        val b = LiveTurnBuilder("t")
+        val a = ImageData("A")
+        val c = ImageData("C")
+        b.upsertToolCall("id1", "Image generation", "other", "in_progress", null, null, null, images = listOf(a))
+        b.updateToolCall(
+            "id1", title = null, status = null, rawInput = null, rawOutput = null,
+            content = null, append = false, images = listOf(c),
+        )
+        assertEquals(listOf(c), toolImages(b, "id1"))
+        b.updateToolCall(
+            "id1", title = null, status = "completed", rawInput = null, rawOutput = null,
+            content = null, append = false, images = null,
+        )
+        assertEquals(listOf(c), toolImages(b, "id1"))
+        b.updateToolCall(
+            "id1", title = null, status = null, rawInput = null, rawOutput = null,
+            content = null, append = false, images = emptyList(),
+        )
+        assertEquals(emptyList<ImageData>(), toolImages(b, "id1"))
+    }
+
+    @Test
+    fun `updateToolCall for an unseen id forwards its images into a new call`() {
+        val b = LiveTurnBuilder("t")
+        val a = ImageData("A")
+        b.updateToolCall(
+            "ghost", title = "Read", status = "completed", rawInput = null, rawOutput = null,
+            content = null, append = false, images = listOf(a),
+        )
+        val call = (b.snapshot().segments.single() as LiveSegment.Tool).call
+        assertEquals("ghost", call.id)
+        assertEquals("Read", call.title)
+        assertEquals("completed", call.status)
+        assertEquals(listOf(a), call.images)
+    }
+
+    @Test
+    fun `snapshotAsMessageTurn writes images into the paired tool result`() {
+        val b = LiveTurnBuilder("live-1")
+        val a = ImageData("A")
+        b.upsertToolCall("id1", "Read shot", "read", "completed", null, "file contents", null, images = listOf(a))
+        val turn = b.snapshotAsMessageTurn()
+        assertEquals(2, turn.blocks.size)
+        val result = turn.blocks[1] as ContentBlock.ToolResult
+        assertEquals("id1", result.id)
+        assertEquals(listOf(a), result.images)
+    }
+
+    @Test
+    fun `seedFrom snapshot keeps tool images`() {
+        val a = ImageData("A")
+        val tool = ToolCallStateSnapshot(
+            id = "t1",
+            kind = "other",
+            label = "Image generation",
+            status = "completed",
+            input = null,
+            output = null,
+            content = "Revised prompt: a cat",
+            images = listOf(a),
+        )
+        val snap = LiveSessionSnapshot(
+            connectionId = "c1",
+            conversationId = null,
+            folderId = null,
+            status = null,
+            externalId = null,
+            eventSeq = null,
+            liveMessage = LiveMessageSnapshot(content = listOf(LiveContentBlockSnapshot.ToolCallRef("t1"))),
+            activeToolCalls = listOf(tool),
+            pendingPermission = null,
+            pendingQuestion = null,
+            pendingPlanApproval = null,
+        )
+        val b = LiveTurnBuilder("live-1")
+        b.seedFrom(snap)
+        val call = (b.snapshot().segments.single() as LiveSegment.Tool).call
+        assertEquals("t1", call.id)
+        assertEquals("Image generation", call.title)
+        assertEquals("completed", call.status)
+        assertEquals("Revised prompt: a cat", call.content)
+        assertEquals(listOf(a), call.images)
     }
 
     @Test

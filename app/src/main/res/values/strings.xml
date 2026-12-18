@@ -2166,4 +2166,13 @@
     <string name="servers_show_migration_qr">Show migration QR code</string>
     <string name="settings_servers_entry">Server management</string>
     <string name="servers_reorder_handle">Long-press to reorder</string>
+    <string name="image_viewer_save">Save image</string>
+    <string name="image_viewer_share">Share image</string>
+    <string name="image_saved">Saved to Gallery</string>
+    <string name="image_save_failed">Couldn\'t save the image</string>
+    <string name="image_save_permission_needed">Storage permission is needed to save</string>
+    <string name="image_share_failed">Couldn\'t open a share target. Try again.</string>
+    <string name="image_generation_label">Image generation</string>
+    <string name="image_generation_pending">Generating image…</string>
+    <string name="image_generation_failed">Image generation failed</string>
 </resources>

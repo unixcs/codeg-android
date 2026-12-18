@@ -2148,4 +2148,13 @@
     <string name="servers_show_migration_qr">出示迁移二维码</string>
     <string name="settings_servers_entry">服务器管理</string>
     <string name="servers_reorder_handle">长按拖动排序</string>
+    <string name="image_viewer_save">保存图片</string>
+    <string name="image_viewer_share">分享图片</string>
+    <string name="image_saved">已保存到相册</string>
+    <string name="image_save_failed">保存失败</string>
+    <string name="image_save_permission_needed">需要存储权限才能保存</string>
+    <string name="image_share_failed">没有可用的分享目标，请重试。</string>
+    <string name="image_generation_label">图片生成</string>
+    <string name="image_generation_pending">图片生成中…</string>
+    <string name="image_generation_failed">图片生成失败</string>
 </resources>

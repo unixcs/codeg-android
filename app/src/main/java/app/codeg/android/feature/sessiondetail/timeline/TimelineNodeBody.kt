@@ -63,6 +63,7 @@ import app.codeg.android.core.model.ImageData
 import app.codeg.android.core.model.MessageTurn
 import app.codeg.android.feature.sessiondetail.formatTokens
 import app.codeg.android.feature.sessiondetail.replyFinishedLabel
+import app.codeg.android.feature.sessiondetail.rendering.GeneratedImageCard
 import app.codeg.android.feature.sessiondetail.rendering.InlineImage
 import app.codeg.android.feature.sessiondetail.rendering.LivePlanView
 import app.codeg.android.feature.sessiondetail.rendering.ReasoningBlock
@@ -120,7 +121,14 @@ fun NodeBody(
         is NodeContent.Reasoning -> ReasoningBlock(c.text, modifier, streaming = c.streaming)
         is NodeContent.Tool -> ToolCallCard(c.vm, modifier)
         is NodeContent.ToolGroup -> ToolGroupCard(c.items, modifier, streaming = c.streaming)
-        is NodeContent.Image -> InlineImage(c.image, c.caption, modifier)
+        is NodeContent.Image -> GeneratedImageCard(
+            image = c.image,
+            caption = c.caption,
+            label = c.label,
+            status = c.status,
+            outputText = c.outputText,
+            modifier = modifier,
+        )
         is NodeContent.Compaction -> ContextCompactionDivider(c.before, c.after, c.running, modifier)
         is NodeContent.Footer -> TurnFooter(
             c.turn,

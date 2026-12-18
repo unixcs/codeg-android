@@ -729,7 +729,7 @@ private suspend fun buildShareIntent(
         )
     }
 
-private fun pruneOldShareDirs(sharedRoot: java.io.File) {
+internal fun pruneOldShareDirs(sharedRoot: java.io.File) {
     val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
     sharedRoot.listFiles()
         ?.filter { it.isDirectory && it.lastModified() < cutoff }

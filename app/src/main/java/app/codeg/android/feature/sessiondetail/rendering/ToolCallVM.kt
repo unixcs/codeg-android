@@ -98,7 +98,13 @@ sealed interface RenderPart {
     data class Reasoning(val text: String) : RenderPart
     data class Tool(val vm: ToolCallVM) : RenderPart
     data class ToolGroup(val items: List<ToolCallVM>, val streaming: Boolean) : RenderPart
-    data class Image(val image: ImageData, val caption: String?) : RenderPart
+    data class Image(
+        val image: ImageData?,
+        val caption: String? = null,
+        val label: String? = null,
+        val status: String? = null,
+        val outputText: String? = null,
+    ) : RenderPart
     /**
      * A context compaction (`meta.contextCompaction`) — a conversation boundary
      * marker, not a tool call. Rendered as a chrome-less centred divider; the token
@@ -126,18 +132,20 @@ object MessageRender {
                 is ContentBlock.Image ->
                     parts.add(RenderPart.Image(block.image, null))
                 is ContentBlock.ImageGeneration -> {
-                    if (block.image != null) parts.add(RenderPart.Image(block.image, block.revisedPrompt))
+                    val img = block.image?.takeIf { it.data.isNotEmpty() && it.mimeType.isNotEmpty() }
+                    if (img != null) parts.add(RenderPart.Image(img, block.revisedPrompt))
                     else if (!block.revisedPrompt.isNullOrEmpty()) parts.add(RenderPart.Text(block.revisedPrompt))
                 }
                 is ContentBlock.ToolUse -> {
                     val resultIdx = findResult(blocks, idx, block.id, consumed)
-                    var output: String? = null
-                    var isErr = false
+                    var result: ContentBlock.ToolResult? = null
                     if (resultIdx != null) {
                         (blocks[resultIdx] as? ContentBlock.ToolResult)?.let {
-                            output = it.outputPreview; isErr = it.isError; consumed.add(resultIdx)
+                            result = it; consumed.add(resultIdx)
                         }
                     }
+                    val output: String? = result?.outputPreview
+                    val isErr = result?.isError ?: false
                     val state = when {
                         resultIdx == null -> ToolCallState.RUNNING
                         isErr -> ToolCallState.ERROR
@@ -149,6 +157,37 @@ object MessageRender {
                     if (ContextCompaction.matches(block.meta)) {
                         val (before, after) = ContextCompaction.tokens(block.meta)
                         parts.add(RenderPart.Compaction(before, after, state == ToolCallState.RUNNING))
+                        return@forEachIndexed
+                    }
+                    // An image-bearing tool result (Read of a PNG, a screenshot, a page
+                    // capture) renders as image card(s) instead of a collapsed tool card.
+                    // History has no generator title, so the label comes from the input
+                    // path / tool name only — matching the web adapter's reload path.
+                    val resultImages = ImageToolCard.validImages(result?.images.orEmpty())
+                    if (resultImages.isNotEmpty()) {
+                        val label = ImageToolCard.imageCardLabel(
+                            title = null,
+                            toolName = block.name,
+                            input = block.inputPreview,
+                        )
+                        val text = ImageToolCard.imageCardText(
+                            title = block.name,
+                            content = ImageToolCard.previewWithoutImageBytes(
+                                result?.outputPreview,
+                                result?.images.orEmpty(),
+                            ),
+                        )
+                        resultImages.forEachIndexed { i, img ->
+                            parts.add(
+                                RenderPart.Image(
+                                    image = img,
+                                    caption = text.revisedPrompt,
+                                    label = label,
+                                    status = null,
+                                    outputText = if (i == 0) text.outputText else null,
+                                ),
+                            )
+                        }
                         return@forEachIndexed
                     }
                     parts.add(
@@ -163,15 +202,37 @@ object MessageRender {
                     )
                 }
                 is ContentBlock.ToolResult -> {
-                    parts.add(
-                        RenderPart.Tool(
-                            ToolCallVM.of(
-                                block.id ?: "${turn.id}-result-$idx", "result", "",
-                                if (block.isError) ToolCallState.ERROR else ToolCallState.DONE,
-                                null, block.outputPreview, null, block.isError,
+                    val images = ImageToolCard.validImages(block.images)
+                    if (images.isNotEmpty()) {
+                        // Orphan result: no tool name/input to derive a label from, and
+                        // web renders only the first image for an unmatched tool_result.
+                        val text = ImageToolCard.imageCardText(
+                            title = null,
+                            content = ImageToolCard.previewWithoutImageBytes(
+                                block.outputPreview,
+                                block.images,
                             ),
-                        ),
-                    )
+                        )
+                        parts.add(
+                            RenderPart.Image(
+                                image = images.first(),
+                                caption = text.revisedPrompt,
+                                label = null,
+                                status = null,
+                                outputText = text.outputText,
+                            ),
+                        )
+                    } else {
+                        parts.add(
+                            RenderPart.Tool(
+                                ToolCallVM.of(
+                                    block.id ?: "${turn.id}-result-$idx", "result", "",
+                                    if (block.isError) ToolCallState.ERROR else ToolCallState.DONE,
+                                    null, block.outputPreview, null, block.isError,
+                                ),
+                            ),
+                        )
+                    }
                 }
                 is ContentBlock.Unknown -> parts.add(RenderPart.Unknown(block.type))
             }

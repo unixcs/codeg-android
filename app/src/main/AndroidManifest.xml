@@ -17,6 +17,12 @@
     <!-- 批v199: restore the keep-alive foreground service after a reboot
       (START_STICKY can't help — the whole process is gone). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- fengx.77: saving an image to Pictures/Codeg on Android 9 (legacy
+      flavor) writes the public gallery, which needs this permission there.
+      API 29+ uses MediaStore with RELATIVE_PATH and needs nothing. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- 批v174-M2: QR scan for the device-migration/connect code. fengx.76: the
       runtime request is now driven by rememberMigrateScan (explicit grant +

@@ -1465,11 +1465,11 @@ class SessionDetailViewModel @Inject constructor(
             is AcpEvent.ContentDelta -> { builder?.appendText(event.text); scheduleLiveEmit() }
             is AcpEvent.Thinking -> { builder?.appendThinking(event.text); scheduleLiveEmit() }
             is AcpEvent.ToolCall -> {
-                builder?.upsertToolCall(event.id, event.title, event.kind, event.status, event.rawInput, event.rawOutput, event.content, event.meta)
+                builder?.upsertToolCall(event.id, event.title, event.kind, event.status, event.rawInput, event.rawOutput, event.content, event.meta, event.images)
                 scheduleLiveEmit()
             }
             is AcpEvent.ToolCallUpdate -> {
-                builder?.updateToolCall(event.id, event.title, event.status, event.rawInput, event.rawOutput, event.content, event.append, event.meta)
+                builder?.updateToolCall(event.id, event.title, event.status, event.rawInput, event.rawOutput, event.content, event.append, event.meta, event.images)
                 scheduleLiveEmit()
             }
             is AcpEvent.PlanUpdate -> { builder?.updatePlan(event.entries); scheduleLiveEmit() }

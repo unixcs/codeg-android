@@ -10,14 +10,18 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +34,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +45,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -48,6 +54,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.codeg.android.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
 
@@ -78,6 +85,9 @@ fun ImageViewerDialog(
     onDismiss: () -> Unit,
 ) {
     if (images.isEmpty()) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saveHandler = rememberImageSaveHandler()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -117,6 +127,56 @@ fun ImageViewerDialog(
                         contentDescription = stringResource(R.string.common_close),
                         tint = Color.White,
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            val source = images.getOrNull(pagerState.currentPage) ?: return@IconButton
+                            scope.launch {
+                                shareImageAndNotify(
+                                    context,
+                                    source,
+                                    (source as? ImageViewerSource.File)?.path?.substringAfterLast('/'),
+                                )
+                            }
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = stringResource(R.string.image_viewer_share),
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
+                        enabled = !saveHandler.saving,
+                        onClick = {
+                            val source = images.getOrNull(pagerState.currentPage) ?: return@IconButton
+                            saveHandler.save(
+                                source,
+                                (source as? ImageViewerSource.File)?.path?.substringAfterLast('/'),
+                            )
+                        },
+                    ) {
+                        if (saveHandler.saving) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Download,
+                                contentDescription = stringResource(R.string.image_viewer_save),
+                                tint = Color.White,
+                            )
+                        }
+                    }
                 }
                 if (images.size > 1) {
                     Text(

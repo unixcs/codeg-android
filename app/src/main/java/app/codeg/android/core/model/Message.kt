@@ -1,6 +1,7 @@
 package app.codeg.android.core.model
 
 import app.codeg.android.core.model.wire.InstantSerializer
+import app.codeg.android.core.model.wire.arrayOrNull
 import app.codeg.android.core.model.wire.nonEmptyString
 import app.codeg.android.core.model.wire.objectOrNull
 import app.codeg.android.core.model.wire.stringOrNull
@@ -89,7 +90,12 @@ sealed interface ContentBlock {
         val inputPreview: String?,
         val meta: JsonObject? = null,
     ) : ContentBlock
-    data class ToolResult(val id: String?, val outputPreview: String?, val isError: Boolean) : ContentBlock
+    data class ToolResult(
+        val id: String?,
+        val outputPreview: String?,
+        val isError: Boolean,
+        val images: List<ImageData> = emptyList(),
+    ) : ContentBlock
     data class Unknown(val type: String) : ContentBlock
 
     companion object {
@@ -97,22 +103,10 @@ sealed interface ContentBlock {
             return when (val type = obj.stringOrNull("type") ?: "") {
                 "text" -> Text(obj.stringOrNull("text").orEmpty())
                 "thinking" -> Thinking(obj.stringOrNull("text").orEmpty())
-                "image" -> Image(
-                    ImageData(
-                        data = obj.stringOrNull("data").orEmpty(),
-                        mimeType = obj.stringOrNull("mime_type") ?: "image/png",
-                        uri = obj.stringOrNull("uri"),
-                    ),
-                )
+                "image" -> Image(imageDataFromWire(obj))
                 "image_generation" -> ImageGeneration(
                     revisedPrompt = obj.stringOrNull("revised_prompt"),
-                    image = obj.objectOrNull("image")?.let {
-                        ImageData(
-                            data = it.stringOrNull("data").orEmpty(),
-                            mimeType = it.stringOrNull("mime_type") ?: "image/png",
-                            uri = it.stringOrNull("uri"),
-                        )
-                    },
+                    image = obj.objectOrNull("image")?.let(::imageDataFromWire),
                 )
                 "tool_use" -> ToolUse(
                     id = obj.stringOrNull("tool_use_id"),
@@ -124,6 +118,9 @@ sealed interface ContentBlock {
                     id = obj.stringOrNull("tool_use_id"),
                     outputPreview = obj.stringOrNull("output_preview"),
                     isError = obj.boolOrNull("is_error") ?: false,
+                    images = obj.arrayOrNull("images")
+                        ?.mapNotNull { (it as? JsonObject)?.let(::imageDataFromWire) }
+                        .orEmpty(),
                 )
                 else -> Unknown(type)
             }
@@ -145,6 +142,13 @@ sealed interface ContentBlock {
         }
     }
 }
+
+/** Shared wire decoder for one inline image (`ImageData`). */
+internal fun imageDataFromWire(o: JsonObject): ImageData = ImageData(
+    data = o.stringOrNull("data").orEmpty(),
+    mimeType = o.stringOrNull("mime_type") ?: "image/png",
+    uri = o.stringOrNull("uri"),
+)
 
 /** One turn in a conversation transcript (Rust `MessageTurn`). */
 @Serializable
