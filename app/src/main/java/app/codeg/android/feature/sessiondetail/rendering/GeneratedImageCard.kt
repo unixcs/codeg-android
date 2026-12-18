@@ -22,7 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ImagePlus
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -92,7 +92,7 @@ internal fun GeneratedImageCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
-                Icons.Rounded.ImagePlus,
+                Icons.Rounded.AddPhotoAlternate,
                 contentDescription = null,
                 tint = colors.accent,
                 modifier = Modifier.size(14.dp),
@@ -216,7 +216,7 @@ private fun ImagePlaceholder(failed: Boolean) {
             )
             Box(modifier = Modifier.alpha(pulse)) {
                 PlaceholderLabel(
-                    icon = Icons.Rounded.ImagePlus,
+                    icon = Icons.Rounded.AddPhotoAlternate,
                     text = stringResource(R.string.image_generation_pending),
                     color = contentColor,
                 )
