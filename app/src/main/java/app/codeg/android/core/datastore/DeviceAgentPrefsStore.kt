@@ -13,19 +13,25 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Per-device, per-server hidden agents: `{ servers: { "<profileId>": { hidden: [...] } } }`. */
+/** Per-device, per-server agent prefs: hidden set + the user's display order
+ *  (fengx.80): `{ servers: { "<profileId>": { hidden: [...], order: [...] } } }`.
+ *  Both layers are THIS PHONE's view only — the server's `enabled`/`sortOrder`
+ *  stays the source of truth for what exists and where it ranks by default. */
 @Serializable
-data class DeviceAgentPrefs(val servers: Map<String, ServerHidden> = emptyMap()) {
+data class DeviceAgentPrefs(val servers: Map<String, ServerAgentPrefs> = emptyMap()) {
     @Serializable
-    data class ServerHidden(val hidden: List<String> = emptyList())
+    data class ServerAgentPrefs(val hidden: List<String> = emptyList(), val order: List<String> = emptyList())
 }
 
 /**
- * The device-local half of agent visibility (batch v123). The server's agent
- * `enabled` flag (acp_update_agent_env) already differs per server; this store
- * adds a THIS PHONE layer on top — hide an agent on one phone without touching
- * the server or the other phones. Keyed by [app.codeg.android.core.datastore.ServerProfile]
- * id (the local profile UUID), agent values are [AgentType.wire] strings.
+ * The device-local half of agent visibility AND ordering (batch v123 / fengx.80).
+ * The server's agent `enabled` flag (acp_update_agent_env) already differs per
+ * server; this store adds a THIS PHONE layer on top — hide an agent on one phone
+ * without touching the server or the other phones, and rank it by personal use
+ * frequency instead of the server's static `sortOrder` (the new-session agent
+ * bar and this settings screen follow the same order). Keyed by
+ * [app.codeg.android.core.datastore.ServerProfile] id (the local profile UUID),
+ * agent values are [AgentType.wire] strings.
  *
  * Deliberately NOT part of [AppSettings]: the JSON decode must not ride the
  * app-wide settings flow (same reasoning as sessionReadMarks).
@@ -45,12 +51,34 @@ class DeviceAgentPrefsStore @Inject constructor(
     suspend fun hiddenNow(profileId: String?): Set<String> =
         hiddenIn(dataStore.data.firstOrNull()?.get(KEY), profileId)
 
+    /** Display order for [profileId] (empty = server `sortOrder` wins). */
+    fun orderFor(profileId: String?): Flow<List<String>> = dataStore.data.map { prefs ->
+        orderIn(prefs[KEY], profileId)
+    }
+
+    /** One-shot read for the draft-loading path (already inside a coroutine). */
+    suspend fun orderNow(profileId: String?): List<String> =
+        orderIn(dataStore.data.firstOrNull()?.get(KEY), profileId)
+
+    /** Persist the user's ranking ([order] = AgentType.wire list, head = first). */
+    suspend fun setOrder(profileId: String?, order: List<String>) {
+        if (profileId == null) return
+        dataStore.edit { prefs ->
+            val current = decode(prefs[KEY])
+            val servers = current.servers.toMutableMap()
+            val prev = servers[profileId] ?: DeviceAgentPrefs.ServerAgentPrefs()
+            servers[profileId] = prev.copy(order = order)
+            prefs[KEY] = json.encodeToString(DeviceAgentPrefs.serializer(), DeviceAgentPrefs(servers))
+        }
+    }
+
     suspend fun setHidden(profileId: String?, hidden: Set<String>) {
         if (profileId == null) return
         dataStore.edit { prefs ->
             val current = decode(prefs[KEY])
             val servers = current.servers.toMutableMap()
-            if (hidden.isEmpty()) servers.remove(profileId) else servers[profileId] = DeviceAgentPrefs.ServerHidden(hidden.toList())
+            if (hidden.isEmpty() && order.isEmpty()) servers.remove(profileId)
+            else servers[profileId] = DeviceAgentPrefs.ServerAgentPrefs(hidden.toList(), order.toList())
             prefs[KEY] = json.encodeToString(DeviceAgentPrefs.serializer(), DeviceAgentPrefs(servers))
         }
     }
@@ -71,6 +99,9 @@ class DeviceAgentPrefsStore @Inject constructor(
     private fun hiddenIn(raw: String?, profileId: String?): Set<String> =
         if (profileId == null) emptySet() else decode(raw).servers[profileId]?.hidden?.toSet() ?: emptySet()
 
+    private fun orderIn(raw: String?, profileId: String?): List<String> =
+        if (profileId == null) emptyList() else decode(raw).servers[profileId]?.order ?: emptyList()
+
     private companion object {
         val KEY = stringPreferencesKey("device_agent_prefs")
     }
@@ -84,3 +115,27 @@ class DeviceAgentPrefsStore @Inject constructor(
  */
 fun filterHiddenAgents(candidates: List<AgentType>, hidden: Set<String>): List<AgentType> =
     candidates.filter { it.wire !in hidden }
+
+/**
+ * Apply THIS PHONE's ranking on top of a server-ordered list (fengx.80). Agents
+ * named in [order] move to the front in that order; everything else trails in
+ * the incoming (server `sortOrder`) sequence — a ranking that names only the
+ * two favorites re-orders exactly those two without disturbing the rest.
+ * Unknown wires and duplicates in [order] are ignored. Extracted for unit
+ * testing; consumed by the agents settings screen (drag-to-sort), the
+ * new-session agent bar and the experts quick panel.
+ */
+fun applyAgentOrder(candidates: List<AgentType>, order: List<String>): List<AgentType> {
+    if (order.isEmpty() || candidates.isEmpty()) return candidates
+    val byWire = candidates.associateBy { it.wire }
+    val ranked = ArrayList<AgentType>(candidates.size)
+    val seen = HashSet<String>(order.size * 2)
+    for (wire in order) {
+        if (!seen.add(wire)) continue
+        byWire[wire]?.let(ranked::add)
+    }
+    for (agent in candidates) {
+        if (agent.wire !in seen) ranked.add(agent)
+    }
+    return ranked
+}

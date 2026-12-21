@@ -607,6 +607,11 @@
     <string name="agents_device_header">设备：%1$s</string>
     <string name="agents_device_header_plain">本设备</string>
     <string name="agents_switch_legend">眼睛 = 只在本机显示/隐藏 · 开关 = 服务器上启用（所有设备生效）</string>
+    <string name="agents_drag_hint">长按拖动排序，顺序同步到新建会话的智能体栏</string>
+    <string name="agents_density_compact">精简模式（只显示名字和开关）</string>
+    <string name="agents_density_detailed">详细模式（显示名字和描述）</string>
+    <string name="agents_layout_one">单列</string>
+    <string name="agents_layout_two">双列</string>
     <string name="agents_hidden_on_device">已在本机隐藏</string>
     <string name="agents_show_on_device">在本机显示</string>
     <string name="agents_hide_on_device">在本机隐藏</string>

@@ -32,6 +32,7 @@ import app.codeg.android.core.datastore.SelectorPrefsStore
 import app.codeg.android.core.datastore.resolveSelectorPrefs
 import app.codeg.android.core.datastore.ServerProfile
 import app.codeg.android.core.datastore.filterHiddenAgents
+import app.codeg.android.core.datastore.applyAgentOrder
 import app.codeg.android.core.model.AcpEvent
 import app.codeg.android.core.model.AgentOptionsSnapshot
 import app.codeg.android.core.model.AgentMention
@@ -397,6 +398,10 @@ class SessionDetailViewModel @Inject constructor(
             // inside the chain the fallback would re-admit hidden agents when a
             // server reports no enabled ones. May legitimately yield empty.
             .let { filterHiddenAgents(it, deviceAgentPrefs.hiddenNow(profileId = p.id)) }
+            // v1.0.1-fengx.80: THIS phone's ranking rides on top (same order the
+            // agents settings screen drag-sorts) — the first ranked agent also
+            // becomes the draft's default pick below.
+            .let { applyAgentOrder(it, deviceAgentPrefs.orderNow(profileId = p.id)) }
         // v134 folder memory: arg → pin → last used → most recent, each remembered
         // id validated against the picker-visible top-level set. Folder ids are
         // device-local, so a device switch re-resolves from THIS device's memory.

@@ -136,6 +136,13 @@ data class AppSettings(
      *  (1..3 columns from label length), or an explicit 1..3 columns. Long
      *  labels still fall back to a single column at render time. */
     val agentOptionsConfigColumns: Int = DEFAULT_AGENT_OPTIONS_CONFIG_COLUMNS,
+    /** v1.0.1-fengx.80: agents settings screen — compact rows (name + controls
+     *  only, description/version hidden) vs the detailed three-line cards. */
+    val agentsListCompact: Boolean = false,
+    /** v1.0.1-fengx.80: agents settings screen column count (1..2). Two columns
+     *  + compact rows keep every launch/visibility toggle one tap away without
+     *  scrolling. */
+    val agentsListColumns: Int = DEFAULT_AGENTS_LIST_COLUMNS,
     /** 批v179: the sheet's project order — "count" (most sessions first, the
      *  拍板 default), "manual" (sortOrder), "name", "created" (newest first). */
     val addToProjectSort: String = DEFAULT_ADD_TO_PROJECT_SORT,
@@ -248,6 +255,7 @@ data class AppSettings(
         // 批v196: default to the precise single-row model picker; density is
         // opt-in so the first experience keeps generous touch targets.
         const val DEFAULT_AGENT_OPTIONS_MODEL_COLUMNS = 1
+        const val DEFAULT_AGENTS_LIST_COLUMNS = 1
         const val DEFAULT_AGENT_OPTIONS_CONFIG_COLUMNS = 0
         const val DEFAULT_ADD_TO_PROJECT_SORT = ADD_TO_PROJECT_SORT_COUNT
         const val DEFAULT_FILE_SORT_MODE = FILE_SORT_MODE_NAME
@@ -354,6 +362,9 @@ class AppSettingsStore @Inject constructor(
                 ?: AppSettings.DEFAULT_AGENT_OPTIONS_MODEL_COLUMNS).coerceIn(1, 2),
             agentOptionsConfigColumns = (prefs[AGENT_OPTIONS_CONFIG_COLUMNS]
                 ?: AppSettings.DEFAULT_AGENT_OPTIONS_CONFIG_COLUMNS).coerceIn(0, 3),
+            agentsListCompact = prefs[AGENTS_LIST_COMPACT] ?: false,
+            agentsListColumns = (prefs[AGENTS_LIST_COLUMNS]
+                ?: AppSettings.DEFAULT_AGENTS_LIST_COLUMNS).coerceIn(1, 2),
             addToProjectSort = prefs[ADD_TO_PROJECT_SORT]?.takeIf { it in ADD_TO_PROJECT_SORTS }
                 ?: AppSettings.DEFAULT_ADD_TO_PROJECT_SORT,
             fileSortMode = prefs[FILE_SORT_MODE]?.takeIf { it in FILE_SORT_MODES }
@@ -735,6 +746,16 @@ class AppSettingsStore @Inject constructor(
         dataStore.edit { it[AGENT_OPTIONS_CONFIG_COLUMNS] = columns.coerceIn(0, 3) }
     }
 
+    /** v1.0.1-fengx.80: persist the agents screen's compact toggle. */
+    suspend fun setAgentsListCompact(compact: Boolean) {
+        dataStore.edit { it[AGENTS_LIST_COMPACT] = compact }
+    }
+
+    /** v1.0.1-fengx.80: persist the agents screen's column count (1..2). */
+    suspend fun setAgentsListColumns(columns: Int) {
+        dataStore.edit { it[AGENTS_LIST_COLUMNS] = columns.coerceIn(1, 2) }
+    }
+
     /** 批v179: persist the sheet's project order mode (whitelist-guarded). */
     suspend fun setAddToProjectSort(sort: String) {
         dataStore.edit {
@@ -1005,6 +1026,8 @@ class AppSettingsStore @Inject constructor(
         val DEVICE_CHIP_COLUMNS = intPreferencesKey("device_chip_columns")
         val AGENT_OPTIONS_MODEL_COLUMNS = intPreferencesKey("agent_options_model_columns")
         val AGENT_OPTIONS_CONFIG_COLUMNS = intPreferencesKey("agent_options_config_columns")
+        val AGENTS_LIST_COMPACT = booleanPreferencesKey("agents_list_compact")
+        val AGENTS_LIST_COLUMNS = intPreferencesKey("agents_list_columns")
         val ADD_TO_PROJECT_SORT = stringPreferencesKey("add_to_project_sort")
         val FILE_SORT_MODE = stringPreferencesKey("file_sort_mode")
         val FILE_SORT_DESC = booleanPreferencesKey("file_sort_desc")
@@ -1080,6 +1103,8 @@ class AppSettingsStore @Inject constructor(
             SyncPref.I("device_chip_columns", DEVICE_CHIP_COLUMNS),
             SyncPref.I("agent_options_model_columns", AGENT_OPTIONS_MODEL_COLUMNS),
             SyncPref.I("agent_options_config_columns", AGENT_OPTIONS_CONFIG_COLUMNS),
+            SyncPref.B("agents_list_compact", AGENTS_LIST_COMPACT),
+            SyncPref.I("agents_list_columns", AGENTS_LIST_COLUMNS),
             SyncPref.I("activity_window_hours", ACTIVITY_WINDOW_HOURS),
             // Floats (font scale)
             SyncPref.F("font_scale", FONT_SCALE),

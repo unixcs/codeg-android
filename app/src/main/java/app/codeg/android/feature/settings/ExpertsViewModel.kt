@@ -27,6 +27,7 @@ import javax.inject.Inject
 @HiltViewModel
 class ExpertsViewModel @Inject constructor(
     private val repository: ServerRepository,
+    private val deviceAgentPrefs: app.codeg.android.core.datastore.DeviceAgentPrefsStore,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(ExpertsUiState())
@@ -45,8 +46,13 @@ class ExpertsViewModel @Inject constructor(
                 if (_ui.value.experts.isEmpty()) _ui.update { it.copy(phase = ExpertsPhase.LOADING) }
                 val experts = c.expertsList()
                 // Agents are best-effort — a failure here shouldn't blank the catalog.
+                // v1.0.1-fengx.80: ranked by THIS phone's ordering (same order the
+                // agents settings screen drag-sorts and the new-session bar renders).
                 val agents = runCatching {
-                    c.acpListAgents().filter { it.available && it.enabled }.sortedBy { it.sortOrder }.map { it.agentType }
+                    app.codeg.android.core.datastore.applyAgentOrder(
+                        c.acpListAgents().filter { it.available && it.enabled }.sortedBy { it.sortOrder }.map { it.agentType },
+                        deviceAgentPrefs.orderNow(profile.id),
+                    )
                 }.getOrDefault(emptyList())
                 _ui.update { it.copy(phase = ExpertsPhase.LOADED, experts = experts, agents = agents, refreshError = null) }
             } catch (e: Exception) {

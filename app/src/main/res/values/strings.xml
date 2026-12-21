@@ -607,6 +607,11 @@
     <string name="agents_device_header">Device: %1$s</string>
     <string name="agents_device_header_plain">This device</string>
     <string name="agents_switch_legend">Eye = show on this phone only · Switch = on/off on the server (all devices)</string>
+    <string name="agents_drag_hint">Long-press and drag to reorder — the order applies to the new-session agent bar</string>
+    <string name="agents_density_compact">Compact rows (name and controls only)</string>
+    <string name="agents_density_detailed">Detailed cards (name + description)</string>
+    <string name="agents_layout_one">Single column</string>
+    <string name="agents_layout_two">Two columns</string>
     <string name="agents_hidden_on_device">Hidden on this phone</string>
     <string name="agents_show_on_device">Show on this phone</string>
     <string name="agents_hide_on_device">Hide on this phone</string>

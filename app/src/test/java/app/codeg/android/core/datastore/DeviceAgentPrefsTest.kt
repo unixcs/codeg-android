@@ -17,8 +17,8 @@ class DeviceAgentPrefsTest {
     fun `serde round-trips per-server hidden sets`() {
         val prefs = DeviceAgentPrefs(
             servers = mapOf(
-                "profile-a" to DeviceAgentPrefs.ServerHidden(listOf("zcode", "grok")),
-                "profile-b" to DeviceAgentPrefs.ServerHidden(emptyList()),
+                "profile-a" to DeviceAgentPrefs.ServerAgentPrefs(listOf("zcode", "grok")),
+                "profile-b" to DeviceAgentPrefs.ServerAgentPrefs(emptyList()),
             ),
         )
         val raw = DeviceAgentPrefsSerdeHarness.encode(prefs)
@@ -61,6 +61,62 @@ class DeviceAgentPrefsTest {
     fun `hidden set never matches unknown wire values`() {
         val filtered = filterHiddenAgents(listOf(AgentTypeWireHarness.CLAUDE), setOf("nonsense"))
         assertFalse(filtered.isEmpty())
+    }
+
+    @Test
+    fun `serde round-trips per-server order`() {
+        val prefs = DeviceAgentPrefs(
+            servers = mapOf("p1" to DeviceAgentPrefs.ServerAgentPrefs(hidden = listOf("zcode"), order = listOf("grok", "zcode"))),
+        )
+        val raw = DeviceAgentPrefsSerdeHarness.encode(prefs)
+        val decoded = DeviceAgentPrefsSerdeHarness.decode(raw)
+        assertEquals(listOf("grok", "zcode"), decoded.servers["p1"]?.order)
+    }
+
+    @Test
+    fun `legacy payload without order decodes to empty order`() {
+        val decoded = DeviceAgentPrefsSerdeHarness.decode("""{"servers":{"p1":{"hidden":["zcode"]}}}""")
+        assertEquals(emptyList<String>(), decoded.servers["p1"]?.order)
+        assertEquals(setOf("zcode"), decoded.servers["p1"]?.hidden?.toSet())
+    }
+
+    @Test
+    fun `order moves ranked agents to the front and trails the rest`() {
+        val candidates = listOf(AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.ZCODE, AgentTypeWireHarness.GROK)
+        assertEquals(
+            listOf(AgentTypeWireHarness.GROK, AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.ZCODE),
+            applyAgentOrder(candidates, listOf("grok", "claude_code")),
+        )
+    }
+
+    @Test
+    fun `partial order only moves the named agents`() {
+        val candidates = listOf(AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.ZCODE, AgentTypeWireHarness.GROK)
+        assertEquals(
+            listOf(AgentTypeWireHarness.ZCODE, AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.GROK),
+            applyAgentOrder(candidates, listOf("zcode")),
+        )
+    }
+
+    @Test
+    fun `empty order is identity`() {
+        val candidates = listOf(AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.ZCODE)
+        assertEquals(candidates, applyAgentOrder(candidates, emptyList()))
+    }
+
+    @Test
+    fun `unknown wires and duplicates in order are ignored`() {
+        val candidates = listOf(AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.GROK)
+        assertEquals(
+            listOf(AgentTypeWireHarness.GROK, AgentTypeWireHarness.CLAUDE),
+            applyAgentOrder(candidates, listOf("nonsense", "grok", "grok")),
+        )
+    }
+
+    @Test
+    fun `order naming agents outside the candidate list changes nothing`() {
+        val candidates = listOf(AgentTypeWireHarness.CLAUDE, AgentTypeWireHarness.ZCODE)
+        assertEquals(candidates, applyAgentOrder(candidates, listOf("grok")))
     }
 }
 

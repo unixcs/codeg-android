@@ -3,7 +3,9 @@ package app.codeg.android.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.codeg.android.core.data.ServerRepository
+import app.codeg.android.core.datastore.AppSettingsStore
 import app.codeg.android.core.datastore.DeviceAgentPrefsStore
+import app.codeg.android.core.datastore.applyAgentOrder
 import app.codeg.android.core.model.AcpAgentInfo
 import app.codeg.android.core.model.AgentConfig
 import app.codeg.android.core.model.AgentDraft
@@ -49,6 +51,7 @@ import javax.inject.Inject
 class AgentsViewModel @Inject constructor(
     private val repository: ServerRepository,
     private val deviceAgentPrefs: DeviceAgentPrefsStore,
+    private val appSettings: AppSettingsStore,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(AgentsUiState())
@@ -72,6 +75,14 @@ class AgentsViewModel @Inject constructor(
 
     init {
         load()
+        // v1.0.1-fengx.80: the agents screen's density toggles are global UI prefs
+        // (SyncPref-synced), collected here so the screen picks up cross-device
+        // changes live instead of only on re-entry.
+        viewModelScope.launch {
+            appSettings.settings.collect { s ->
+                _ui.update { it.copy(compact = s.agentsListCompact, columns = s.agentsListColumns) }
+            }
+        }
         // The agents screen shows ONE device's agents; when the user switches the
         // device (GlobalDeviceBar chips / swipe) while this screen is open, reload
         // against the new profile — otherwise the header keeps the old device's
@@ -117,11 +128,16 @@ class AgentsViewModel @Inject constructor(
             val c = repository.client(profile) ?: throw IllegalStateException("Missing token")
             client = c
             profileId = profile.id
-            val agents = c.acpListAgents().sortedBy { a -> a.sortOrder }
+            // v1.0.1-fengx.80: THIS phone's ranking rides on top of the server's
+            // static `sortOrder` — ranked agents move to the front, the rest trail
+            // in server order. Same order the new-session agent bar renders.
+            val order = deviceAgentPrefs.orderNow(profile.id)
+            val agents = applyAgentOrder(c.acpListAgents().sortedBy { a -> a.sortOrder }, order)
             _ui.update { st ->
                 st.copy(
                     loading = false,
                     agents = agents,
+                    order = order,
                     serverName = profile.name,
                     hidden = deviceAgentPrefs.hiddenNow(profile.id),
                     error = null,
@@ -196,6 +212,43 @@ class AgentsViewModel @Inject constructor(
                     _ui.update { st -> st.copy(error = it.displayMessage()) }
                 }
         }
+    }
+
+    // endregion
+
+    // region Ordering (v1.0.1-fengx.80)
+
+    /**
+     * Persist a drag-reorder from the agents screen ([orderedWires] = the full
+     * AgentType.wire sequence, head = first). Optimistic: the screen re-renders
+     * immediately; a store failure snaps back to the persisted ranking.
+     */
+    fun reorderAgents(orderedWires: List<String>) {
+        val profile = profileId ?: return
+        _ui.update { st -> st.copy(agents = applyAgentOrder(st.agents, orderedWires), order = orderedWires) }
+        viewModelScope.launch {
+            runCatching { deviceAgentPrefs.setOrder(profile, orderedWires) }
+                .onFailure { e ->
+                    val stored = deviceAgentPrefs.orderNow(profile)
+                    _ui.update { st ->
+                        st.copy(
+                            agents = applyAgentOrder(st.agents, stored),
+                            order = stored,
+                            error = e.displayMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    /** Persist the compact-row toggle (global pref, SyncPref-synced). */
+    fun setCompact(compact: Boolean) {
+        viewModelScope.launch { appSettings.setAgentsListCompact(compact) }
+    }
+
+    /** Persist the column count (global pref, SyncPref-synced). */
+    fun setColumns(columns: Int) {
+        viewModelScope.launch { appSettings.setAgentsListColumns(columns) }
     }
 
     // endregion
@@ -646,6 +699,12 @@ data class AgentsUiState(
     val serverName: String? = null,
     /** This phone's hidden agents (AgentType.wire set) — device-local visibility. */
     val hidden: Set<String> = emptySet(),
+    /** This phone's ranking (AgentType.wire list, head = first) — already applied
+     *  to [agents]; kept so the screen's drag-reorder has the full sequence. */
+    val order: List<String> = emptyList(),
+    /** Agents screen density (v1.0.1-fengx.80, global UI prefs). */
+    val compact: Boolean = false,
+    val columns: Int = 1,
 )
 
 data class AgentDetailState(
