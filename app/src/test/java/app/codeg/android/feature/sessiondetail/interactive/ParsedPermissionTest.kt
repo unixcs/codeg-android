@@ -63,4 +63,31 @@ class ParsedPermissionTest {
         assertEquals("https://x.com", p.url)
         assertNull(p.command)
     }
+
+    // pi's ctx.ui.select rides the permission path as a synthetic tool call
+    // ({toolCallId: "pi-ui-…", rawInput: {method: "select", …}}); the card
+    // suppresses its JSON dump (same fixture as web permission-request.test.ts).
+    @Test
+    fun `flags the synthetic pi select tool call`() {
+        val p = parse(
+            """{"toolCallId":"pi-ui-3ec4da0d-8e60-44da-beec-870b2044646a","kind":"other","status":"pending","title":"落地路线：调研结论已出","rawInput":{"method":"select","title":"落地路线：调研结论已出","options":["★ 两件套一次到位（推荐）","只装 BrowserSkill","先试 DSH CUA","暂不动手","✍️ 其他"]}}""",
+        )
+        assertTrue(p.isPiSelect)
+    }
+
+    @Test
+    fun `does not flag ordinary approval requests`() {
+        val p = parse(
+            """{"toolCallId":"tool-1","kind":"execute","title":"rm -rf /tmp/build","rawInput":{"command":"rm -rf /tmp/build"}}""",
+        )
+        assertFalse(p.isPiSelect)
+    }
+
+    @Test
+    fun `does not flag a pi-ui tool call that is not a select`() {
+        val p = parse(
+            """{"toolCallId":"pi-ui-1","kind":"other","rawInput":{"method":"input","title":"api key"}}""",
+        )
+        assertFalse(p.isPiSelect)
+    }
 }

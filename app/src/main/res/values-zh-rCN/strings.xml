@@ -958,6 +958,7 @@
     <string name="ask_other_placeholder">输入你的回答…</string>
     <string name="perm_plan_subtitle">智能体希望按此计划继续。</string>
     <string name="perm_permission_subtitle">智能体需要授权才能继续。</string>
+    <string name="perm_pi_select_subtitle">助手在提问，从下面的选项里选一个。</string>
     <string name="perm_collapse">折叠授权</string>
     <string name="perm_expand">展开授权</string>
     <string name="interactive_expand_fullscreen">全屏查看</string>

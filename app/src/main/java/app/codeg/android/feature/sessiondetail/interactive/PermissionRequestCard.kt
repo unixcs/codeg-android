@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -95,6 +96,11 @@ fun PermissionRequestCard(
         onRespond(option.optionId)
     }
     val accent = colors.accent
+    // pi's `ctx.ui.select` riding the permission path is a QUESTION, not an
+    // approval — the header drops the permission framing (danger shield,
+    // "needs permission" copy, kind badge) and speaks in the ask card's voice
+    // instead.
+    val isAsk = parsed.isPiSelect
 
     Column(
         modifier
@@ -108,22 +114,44 @@ fun PermissionRequestCard(
         // Header.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(
-                if (parsed.isPlan) Icons.AutoMirrored.Rounded.Assignment else Icons.Rounded.GppMaybe,
+                when {
+                    parsed.isPlan -> Icons.AutoMirrored.Rounded.Assignment
+                    isAsk -> Icons.Rounded.Forum
+                    else -> Icons.Rounded.GppMaybe
+                },
                 contentDescription = null,
-                tint = if (parsed.isPlan) accent else colors.danger,
+                tint = if (parsed.isPlan || isAsk) accent else colors.danger,
                 modifier = Modifier.size(20.dp),
             )
             Column(Modifier.weight(1f)) {
-                Text(parsed.title.ifBlank { stringResource(R.string.perm_request_title) }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                // The title is agent-authored and unbounded (claude puts the
+                // whole shell command here; pi-ask the whole question). One
+                // ellipsized line, like the web dialog's `truncate` — a long
+                // title must not inflate the card the options have to fit in.
+                Text(
+                    parsed.title.ifBlank { stringResource(R.string.perm_request_title) },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (!collapsed) {
                     Text(
-                        if (parsed.isPlan) stringResource(R.string.perm_plan_subtitle) else stringResource(R.string.perm_permission_subtitle),
+                        when {
+                            parsed.isPlan -> stringResource(R.string.perm_plan_subtitle)
+                            isAsk -> stringResource(R.string.perm_pi_select_subtitle)
+                            else -> stringResource(R.string.perm_permission_subtitle)
+                        },
                         fontSize = 12.sp,
                         color = colors.textSecondary,
                     )
                 }
             }
-            if (!parsed.isPlan) {
+            // The kind badge names the PERMISSION kind; "other" (pi's synthetic
+            // select) tells the user nothing and only squeezes the title, so the
+            // ask path hides it.
+            if (!parsed.isPlan && !isAsk) {
                 Text(
                     parsed.kind,
                     fontSize = 10.sp,
@@ -166,29 +194,36 @@ fun PermissionRequestCard(
             // the raw-JSON fallback collapses to two lines until expanded. Whatever
             // shows here scrolls under a fixed cap so the options below can never
             // be pushed off-screen.
-            val scrolls = rawExpanded || parsed.diffFiles.isNotEmpty() || parsed.planMarkdown != null ||
-                parsed.planEntries.size > 4 || parsed.allowedPrompts.size > 4
+            // A pi select renders NO body at all: its choices ARE the option
+            // pills below, so the synthetic tool-call JSON
+            // (`{toolCallId: "pi-ui-…", rawInput: {method: "select", …}}`) is
+            // pure noise — same suppression as the web dialog's `isPiSelect`.
+            val scrolls = !parsed.isPiSelect &&
+                (rawExpanded || parsed.diffFiles.isNotEmpty() || parsed.planMarkdown != null ||
+                    parsed.planEntries.size > 4 || parsed.allowedPrompts.size > 4)
             Column(
                 modifier = if (scrolls) Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()) else Modifier,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!parsed.hasStructuredBody) {
-                    if (rawExpanded) {
-                        CodeBlock(code = parsed.jsonPreview, language = "json")
-                        Text(
-                            stringResource(R.string.perm_details_collapse),
-                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                            color = accent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { rawExpanded = false }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    } else {
-                        RawJsonSummary(parsed.jsonPreview, onExpand = { rawExpanded = true })
+                when {
+                    parsed.isPiSelect -> {}
+                    !parsed.hasStructuredBody -> {
+                        if (rawExpanded) {
+                            CodeBlock(code = parsed.jsonPreview, language = "json")
+                            Text(
+                                stringResource(R.string.perm_details_collapse),
+                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { rawExpanded = false }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        } else {
+                            RawJsonSummary(parsed.jsonPreview, onExpand = { rawExpanded = true })
+                        }
                     }
-                } else {
-                    PermissionBody(parsed)
+                    else -> PermissionBody(parsed)
                 }
             }
 
@@ -405,9 +440,13 @@ private fun PermissionFullscreenDialog(
                         )
                     }
                     Icon(
-                        if (parsed.isPlan) Icons.AutoMirrored.Rounded.Assignment else Icons.Rounded.GppMaybe,
+                        when {
+                            parsed.isPlan -> Icons.AutoMirrored.Rounded.Assignment
+                            parsed.isPiSelect -> Icons.Rounded.Forum
+                            else -> Icons.Rounded.GppMaybe
+                        },
                         contentDescription = null,
-                        tint = if (parsed.isPlan) colors.accent else colors.danger,
+                        tint = if (parsed.isPlan || parsed.isPiSelect) colors.accent else colors.danger,
                         modifier = Modifier.size(20.dp),
                     )
                     Column(Modifier.weight(1f)) {
@@ -416,9 +455,15 @@ private fun PermissionFullscreenDialog(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            if (parsed.isPlan) stringResource(R.string.perm_plan_subtitle) else stringResource(R.string.perm_permission_subtitle),
+                            when {
+                                parsed.isPlan -> stringResource(R.string.perm_plan_subtitle)
+                                parsed.isPiSelect -> stringResource(R.string.perm_pi_select_subtitle)
+                                else -> stringResource(R.string.perm_permission_subtitle)
+                            },
                             fontSize = 12.sp,
                             color = colors.textSecondary,
                         )
@@ -435,10 +480,17 @@ private fun PermissionFullscreenDialog(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (parsed.hasStructuredBody) {
-                        PermissionBody(parsed)
-                    } else {
-                        CodeBlock(code = parsed.jsonPreview, language = "json")
+                    when {
+                        // A pi select has no body to show; the compact card
+                        // ellipsizes the question, so the fullscreen escape
+                        // shows it IN FULL instead of the synthetic JSON.
+                        parsed.isPiSelect -> Text(
+                            parsed.title.ifBlank { stringResource(R.string.perm_request_title) },
+                            fontSize = 14.sp,
+                            color = colors.textPrimary,
+                        )
+                        parsed.hasStructuredBody -> PermissionBody(parsed)
+                        else -> CodeBlock(code = parsed.jsonPreview, language = "json")
                     }
                 }
                 FlowRow(

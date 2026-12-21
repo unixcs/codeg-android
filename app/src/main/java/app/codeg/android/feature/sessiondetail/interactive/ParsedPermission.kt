@@ -30,6 +30,18 @@ data class ParsedPermission(
     val url: String?,
     val query: String?,
     val prompt: String?,
+    /**
+     * pi's `ctx.ui.select` riding the generic permission path — a synthetic
+     * tool call `{toolCallId: "pi-ui-…", kind: "other", rawInput: {method:
+     * "select", title, options}}` (Rust `PI_EXTENSION_UI_ID_PREFIX`). The
+     * Rust layer lifts these into the interactive question card whenever it
+     * can, so one on the approval card means the ask exceeded what the card
+     * can render faithfully. The choices already render as option pills
+     * below; dumping the synthetic tool-call JSON above them is noise, so
+     * the card suppresses it. Mirrors web `permission-request.ts`'s
+     * `isPiSelect` — keep the three in sync.
+     */
+    val isPiSelect: Boolean,
     val jsonPreview: String,
 ) {
     /** True for an ExitPlanMode / plan-bearing approval (drives plan-styled copy). */
@@ -62,7 +74,7 @@ data class ParsedPermission(
                 ParsedPermission(
                     title = "Tool", kind = "tool", command = null, cwd = null, diffFiles = emptyList(),
                     planMarkdown = null, planEntries = emptyList(), allowedPrompts = emptyList(),
-                    modeTarget = null, url = null, query = null, prompt = null,
+                    modeTarget = null, url = null, query = null, prompt = null, isPiSelect = false,
                     jsonPreview = preview + (e.message?.let { " // $it" } ?: ""),
                 )
             }
@@ -93,15 +105,24 @@ data class ParsedPermission(
             val prompt = pickString(rawInputObj, listOf("prompt")) ?: pickString(obj, listOf("prompt"))
             val title = pickString(obj, listOf("title", "toolName", "tool_name", "name")) ?: fallbackTitle(rawKind)
 
+            // pi's `ctx.ui.select` riding the generic permission path. Mirrors
+            // web `permission-request.ts`'s `isPiSelect`; the `pi-ui-` prefix
+            // mirrors the Rust `PI_EXTENSION_UI_ID_PREFIX` (question.rs).
+            val isPiSelect = (pickString(obj, listOf("toolCallId", "tool_call_id")) ?: "").startsWith(PI_UI_ID_PREFIX) &&
+                pickString(rawInputObj, listOf("method")) == "select"
+
             return ParsedPermission(
                 title = title, kind = rawKind, command = command, cwd = cwd, diffFiles = diffFiles,
                 planMarkdown = planMarkdown, planEntries = planEntries, allowedPrompts = allowedPrompts,
-                modeTarget = modeTarget, url = url, query = query, prompt = prompt,
+                modeTarget = modeTarget, url = url, query = query, prompt = prompt, isPiSelect = isPiSelect,
                 jsonPreview = prettyPrint(toolCall),
             )
         }
     }
 }
+
+/** pi's extension-UI synthetic tool-call id (`PI_EXTENSION_UI_ID_PREFIX` in Rust). */
+private const val PI_UI_ID_PREFIX = "pi-ui-"
 
 private val PJson = Json { ignoreUnknownKeys = true; isLenient = true }
 private val PrettyJson = Json { prettyPrint = true; ignoreUnknownKeys = true; isLenient = true }
