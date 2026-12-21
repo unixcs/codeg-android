@@ -595,6 +595,9 @@
     <string name="general_workbench_overview_default_subtitle">Start with the running/needs-you/online summary row open.</string>
     <string name="general_workbench_attention_default_title">Needs-you expanded by default</string>
     <string name="general_workbench_attention_default_subtitle">Start with the needs-you card list open.</string>
+    <string name="general_session_view_section">Session view</string>
+    <string name="general_artifacts_default_title">Expand session artifacts by default</string>
+    <string name="general_artifacts_default_subtitle">Off: the “session artifacts” panel starts collapsed; tap its header to expand it anytime.</string>
     <string name="general_activity_swipe_title">Swipe between devices on Activity</string>
     <string name="general_activity_swipe_subtitle">On the Activity tab, horizontal swipes switch devices (All → each device); swiping past the ends moves between tabs.</string>
 

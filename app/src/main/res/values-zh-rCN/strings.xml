@@ -595,6 +595,9 @@
     <string name="general_workbench_overview_default_subtitle">打开 App 时直接显示「运行中 / 需要处理 / 在线」摘要行。</string>
     <string name="general_workbench_attention_default_title">需要处理默认展开</string>
     <string name="general_workbench_attention_default_subtitle">打开 App 时直接显示需要处理卡片列表。</string>
+    <string name="general_session_view_section">会话视图</string>
+    <string name="general_artifacts_default_title">本会话产物默认展开</string>
+    <string name="general_artifacts_default_subtitle">关闭时进入会话，底部「本会话产物」面板默认收起，点标题栏随时展开。</string>
     <string name="general_activity_swipe_title">动态页横滑切换设备</string>
     <string name="general_activity_swipe_subtitle">在动态页左右滑动可在全部设备与各设备之间切换；滑到尽头再滑才会切换底部标签。</string>
 

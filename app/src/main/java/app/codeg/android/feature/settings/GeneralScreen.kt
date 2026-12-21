@@ -323,6 +323,16 @@ fun GeneralContent(
                 )
             }
         }
+        // v1.0.1-fengx.78: 会话视图——产物卡默认展开与否（未设置 = 收起，
+        // 面板始终可手动展开）。设置改动立即重置到新默认。
+        Section(stringResource(R.string.general_session_view_section)) {
+            ToggleRow(
+                title = stringResource(R.string.general_artifacts_default_title),
+                subtitle = stringResource(R.string.general_artifacts_default_subtitle),
+                checked = appSettings.sessionArtifactsExpandedDefault,
+                onChange = viewModel::setSessionArtifactsExpandedDefault,
+            )
+        }
         // 批v160 W8: 会话交互提醒——智能体等确认（权限/提问/计划）时发系统通知；
         // 可选的前台服务把监听带进后台；电池白名单引导给国产 ROM 兜底。
         Section(stringResource(R.string.general_conversation_tools)) {

@@ -121,6 +121,8 @@ class AppSettingsStoreTest {
         assertEquals(1, keys.count { it == "agent_options_config_columns" })
         // 批v172 D7/补充1: quick-save memory + the workbench quick-card list.
         assertEquals(1, keys.count { it == "workbench_quick_cards" })
+        // v1.0.1-fengx.78: 会话产物卡默认展开。
+        assertEquals(1, keys.count { it == "session_artifacts_expanded_default" })
         assertEquals(1, keys.count { it == "quick_save_last_server" })
         assertEquals(1, keys.count { it == "quick_save_last_dir" })
         // And no key collides with another at all.
@@ -223,6 +225,29 @@ class AppSettingsStoreTest {
             assertEquals(TASK_BOARD_KANBAN, coerced.taskBoardLayout)
             assertEquals(2, coerced.taskBoardKanbanColumns)
             assertEquals(1, coerced.taskBoardListColumns)
+        } finally {
+            scope.cancel()
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `v78 session artifacts default collapsed and survives a real datastore roundtrip`() = runBlocking {
+        // v1.0.1-fengx.78: 未设置 = 收起（默认 false）；开关写入后真实 DataStore
+        // 回读为 true（读写双闸，同 v161 先例）。
+        val tmp = TemporaryFolder()
+        tmp.create()
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        try {
+            val dataStore = PreferenceDataStoreFactory.create(scope = scope) {
+                File(tmp.root, "settings.preferences_pb")
+            }
+            val store = AppSettingsStore(dataStore)
+            assertFalse("未设置时默认收起", store.settings.first().sessionArtifactsExpandedDefault)
+            store.setSessionArtifactsExpandedDefault(true)
+            assertTrue(store.settings.first().sessionArtifactsExpandedDefault)
+            store.setSessionArtifactsExpandedDefault(false)
+            assertFalse(store.settings.first().sessionArtifactsExpandedDefault)
         } finally {
             scope.cancel()
             tmp.delete()

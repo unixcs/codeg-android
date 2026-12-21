@@ -61,11 +61,13 @@ internal enum class SessionArtifactsTier {
  * wrote ([SessionArtifacts.derive]) — tapping a row opens the in-app preview,
  * so a doc the agent just produced is one tap away instead of a folder climb.
  *
- * D2 拍板: every file type is collected (code included), the card defaults to
- * compact expand, and the 「仅文档」 chip filters the
- * rows down to documents (md/txt/html) when a long session buries the report.
- * A manual toggle is remembered while the screen lives; per session key so a
- * switched session re-applies the auto default.
+ * D2 拍板: every file type is collected (code included), and the 「仅文档」 chip
+ * filters the rows down to documents (md/txt/html) when a long session buries
+ * the report. A manual toggle is remembered while the screen lives; per session
+ * key so a switched session re-applies the auto default.
+ *
+ * v1.0.1-fengx.78: 初始 tier 改由设置「本会话产物默认展开」决定（未设置 =
+ * 收起），面板始终可手动展开；改设置立即重置到新默认。
  */
 @Composable
 fun SessionArtifactsCard(
@@ -74,10 +76,18 @@ fun SessionArtifactsCard(
     availableBodyHeight: Dp,
     onOpen: (SessionArtifact) -> Unit,
     onCopyPath: (SessionArtifact) -> Unit,
+    // 带默认值的参数置尾（与 ToggleRow(enabled) 惯例一致）：v1.0.1-fengx.78
+    // 会话产物卡默认展开（本地偏好，未设置 = 收起；评审建议置尾）。
+    defaultExpanded: Boolean = false,
 ) {
     val colors = CodegTheme.colors
     var docsOnly by rememberSaveable(sessionKey) { mutableStateOf(false) }
-    var displayTier by rememberSaveable(sessionKey) { mutableStateOf(SessionArtifactsTier.COMPACT) }
+    // v1.0.1-fengx.78: 初始 tier 跟随设置（未设置 = 收起）；key 挂上
+    // defaultExpanded，改设置回到会话页立即生效，手动展开/收起仍按
+    // sessionKey 在会话内保持（评审推演通过）。
+    var displayTier by rememberSaveable(sessionKey, defaultExpanded) {
+        mutableStateOf(if (defaultExpanded) SessionArtifactsTier.COMPACT else SessionArtifactsTier.COLLAPSED)
+    }
     val shown = if (docsOnly) artifacts.filter { it.isDocLike } else artifacts
     // R2-A: no early return — with docsOnly on and zero docs, vanishing the
     // header would strand the filter (unreachable until the session changes).

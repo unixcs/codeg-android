@@ -223,6 +223,8 @@ fun SessionDetailScreen(
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     // 批v195: the doc preview's remembered share format ("text"/"file"/first-use null).
     val docShareMode by viewModel.docShareMode.collectAsStateWithLifecycle()
+    // v1.0.1-fengx.78: 产物卡默认展开（本地偏好，未设置 = 收起）。
+    val artifactsDefaultExpanded by viewModel.sessionArtifactsExpandedDefault.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
     var draft by remember { mutableStateOf("") }
     // v141 cross-device handoff composer, opened from the top-bar overflow menu.
@@ -714,6 +716,7 @@ fun SessionDetailScreen(
                         artifacts = artifacts,
                         sessionKey = ui.externalId,
                         availableBodyHeight = screenHeight * 0.25f,
+                        defaultExpanded = artifactsDefaultExpanded,
                         onOpen = { artifact ->
                             if (isOpenWithMediaType(artifact.name)) {
                                 viewModel.openPathExternally(artifact.path)

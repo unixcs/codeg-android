@@ -229,6 +229,17 @@ class SessionDetailViewModel @Inject constructor(
         .map { it.agentOptionsConfigColumns }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
+    /** v1.0.1-fengx.78: 产物卡默认展开（本地偏好，未设置 = 收起）。初值从
+     *  [AppSettingsStore.current] 播种（WorkbenchViewModel 先例）：Splash 门保证
+     *  VM 构建时 current 非空，否则开了开关的用户首帧会闪“收起”再弹开。 */
+    val sessionArtifactsExpandedDefault: StateFlow<Boolean> = appSettingsStore.settings
+        .map { it.sessionArtifactsExpandedDefault }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            appSettingsStore.current?.sessionArtifactsExpandedDefault ?: false,
+        )
+
     fun setDocShareMode(mode: String) {
         viewModelScope.launch { appSettingsStore.setDocShareMode(mode) }
     }

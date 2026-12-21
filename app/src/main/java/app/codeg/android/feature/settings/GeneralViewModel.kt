@@ -239,6 +239,11 @@ class GeneralViewModel @Inject constructor(
         appSettingsStore.setWorkbenchAttentionExpandedDefault(expanded)
     }
 
+    /** v1.0.1-fengx.78: 会话产物卡默认展开（未设置 = 收起）。 */
+    fun setSessionArtifactsExpandedDefault(expanded: Boolean) = launchPersist {
+        appSettingsStore.setSessionArtifactsExpandedDefault(expanded)
+    }
+
     fun setActivityDeviceSwipe(enabled: Boolean) = launchPersist {
         appSettingsStore.setActivityDeviceSwipe(enabled)
     }

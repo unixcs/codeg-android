@@ -48,6 +48,9 @@ data class AppSettings(
     val workbenchOverviewExpandedDefault: Boolean = true,
     /** 批v152: workbench 需要处理区 folded by default on cold start. */
     val workbenchAttentionExpandedDefault: Boolean = true,
+    /** v1.0.1-fengx.78: 会话详情页「本会话产物」卡默认展开与否（本地偏好）。
+     *  未设置 = false = 默认收起；面板始终可手动展开。 */
+    val sessionArtifactsExpandedDefault: Boolean = false,
     /** Horizontal swipe between devices while on the Activity tab (default: off).
      *  批v150: the Folders twin toggle retired with the Folders tab. */
     val activityDeviceSwipe: Boolean = false,
@@ -315,6 +318,7 @@ class AppSettingsStore @Inject constructor(
             devicesTabEnabled = prefs[DEVICES_TAB_ENABLED] ?: false,
             workbenchOverviewExpandedDefault = prefs[WORKBENCH_OVERVIEW_DEFAULT] ?: true,
             workbenchAttentionExpandedDefault = prefs[WORKBENCH_ATTENTION_DEFAULT] ?: true,
+            sessionArtifactsExpandedDefault = prefs[SESSION_ARTIFACTS_EXPANDED_DEFAULT] ?: false,
             activityDeviceSwipe = prefs[ACTIVITY_DEVICE_SWIPE] ?: false,
             floatBallEnabled = prefs[FLOAT_BALL_ENABLED] ?: true,
             floatBallSize = prefs[FLOAT_BALL_SIZE]?.takeIf { it in FLOAT_BALL_SIZES } ?: AppSettings.DEFAULT_FLOAT_BALL_SIZE,
@@ -514,6 +518,11 @@ class AppSettingsStore @Inject constructor(
     /** 批v152: cold-start default for the workbench 需要处理区. */
     suspend fun setWorkbenchAttentionExpandedDefault(expanded: Boolean) {
         dataStore.edit { it[WORKBENCH_ATTENTION_DEFAULT] = expanded }
+    }
+
+    /** v1.0.1-fengx.78: 会话产物卡默认展开（未设置 = 收起）。 */
+    suspend fun setSessionArtifactsExpandedDefault(expanded: Boolean) {
+        dataStore.edit { it[SESSION_ARTIFACTS_EXPANDED_DEFAULT] = expanded }
     }
 
     /** Persist the Activity-tab device-swipe toggle. */
@@ -954,6 +963,7 @@ class AppSettingsStore @Inject constructor(
         val DEVICES_TAB_ENABLED = booleanPreferencesKey("devices_tab_enabled")
         val WORKBENCH_OVERVIEW_DEFAULT = booleanPreferencesKey("workbench_overview_expanded_default")
         val WORKBENCH_ATTENTION_DEFAULT = booleanPreferencesKey("workbench_attention_expanded_default")
+        val SESSION_ARTIFACTS_EXPANDED_DEFAULT = booleanPreferencesKey("session_artifacts_expanded_default")
         val ACTIVITY_DEVICE_SWIPE = booleanPreferencesKey("activity_device_swipe")
         val SESSION_READ_MARKS = stringPreferencesKey("session_read_marks")
         val FLOAT_BALL_ENABLED = booleanPreferencesKey("float_ball_enabled")
@@ -1043,6 +1053,7 @@ class AppSettingsStore @Inject constructor(
             SyncPref.B("devices_tab_enabled", DEVICES_TAB_ENABLED),
             SyncPref.B("workbench_overview_expanded_default", WORKBENCH_OVERVIEW_DEFAULT),
             SyncPref.B("workbench_attention_expanded_default", WORKBENCH_ATTENTION_DEFAULT),
+            SyncPref.B("session_artifacts_expanded_default", SESSION_ARTIFACTS_EXPANDED_DEFAULT),
             SyncPref.B("activity_device_swipe", ACTIVITY_DEVICE_SWIPE),
             SyncPref.B("float_ball_enabled", FLOAT_BALL_ENABLED),
             SyncPref.B("task_autostart_default", TASK_AUTOSTART_DEFAULT),
