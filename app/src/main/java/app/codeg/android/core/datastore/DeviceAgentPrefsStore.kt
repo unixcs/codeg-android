@@ -71,14 +71,16 @@ class DeviceAgentPrefsStore @Inject constructor(
             prefs[KEY] = json.encodeToString(DeviceAgentPrefs.serializer(), DeviceAgentPrefs(servers))
         }
     }
-
     suspend fun setHidden(profileId: String?, hidden: Set<String>) {
         if (profileId == null) return
         dataStore.edit { prefs ->
             val current = decode(prefs[KEY])
             val servers = current.servers.toMutableMap()
+            // Preserve the stored order (fengx.80) — the hidden toggle must not
+            // wipe the user's ranking.
+            val order = servers[profileId]?.order ?: emptyList()
             if (hidden.isEmpty() && order.isEmpty()) servers.remove(profileId)
-            else servers[profileId] = DeviceAgentPrefs.ServerAgentPrefs(hidden.toList(), order.toList())
+            else servers[profileId] = DeviceAgentPrefs.ServerAgentPrefs(hidden.toList(), order)
             prefs[KEY] = json.encodeToString(DeviceAgentPrefs.serializer(), DeviceAgentPrefs(servers))
         }
     }
@@ -117,25 +119,29 @@ fun filterHiddenAgents(candidates: List<AgentType>, hidden: Set<String>): List<A
     candidates.filter { it.wire !in hidden }
 
 /**
- * Apply THIS PHONE's ranking on top of a server-ordered list (fengx.80). Agents
- * named in [order] move to the front in that order; everything else trails in
- * the incoming (server `sortOrder`) sequence — a ranking that names only the
- * two favorites re-orders exactly those two without disturbing the rest.
- * Unknown wires and duplicates in [order] are ignored. Extracted for unit
- * testing; consumed by the agents settings screen (drag-to-sort), the
+ * Apply THIS PHONE's ranking on top of a server-ordered list (fengx.80). Items
+ * named in [order] (via [wireOf]) move to the front in that order; everything
+ * else trails in the incoming (server `sortOrder`) sequence — a ranking that
+ * names only the two favorites re-orders exactly those two without disturbing
+ * the rest. Unknown wires and duplicates in [order] are ignored. Extracted for
+ * unit testing; consumed by the agents settings screen (drag-to-sort), the
  * new-session agent bar and the experts quick panel.
  */
-fun applyAgentOrder(candidates: List<AgentType>, order: List<String>): List<AgentType> {
+fun <T> applyAgentOrder(candidates: List<T>, order: List<String>, wireOf: (T) -> String): List<T> {
     if (order.isEmpty() || candidates.isEmpty()) return candidates
-    val byWire = candidates.associateBy { it.wire }
-    val ranked = ArrayList<AgentType>(candidates.size)
+    val byWire = candidates.associateBy { wireOf(it) }
+    val ranked = ArrayList<T>(candidates.size)
     val seen = HashSet<String>(order.size * 2)
     for (wire in order) {
         if (!seen.add(wire)) continue
         byWire[wire]?.let(ranked::add)
     }
-    for (agent in candidates) {
-        if (agent.wire !in seen) ranked.add(agent)
+    for (item in candidates) {
+        if (wireOf(item) !in seen) ranked.add(item)
     }
     return ranked
 }
+
+/** [applyAgentOrder] over [AgentType]s — the wire is the value itself. */
+fun applyAgentOrder(candidates: List<AgentType>, order: List<String>): List<AgentType> =
+    applyAgentOrder(candidates, order) { it.wire }

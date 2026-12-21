@@ -89,7 +89,7 @@ fun AgentsContent(onOpen: (AgentType) -> Unit, viewModel: AgentsViewModel = hilt
     // only bridges the gap between drop (onDragEnd) and the DataStore write.
     var optimisticOrder by remember { mutableStateOf<List<String>?>(null) }
     val orderedAgents = remember(ui.agents, optimisticOrder) {
-        applyAgentOrder(ui.agents, optimisticOrder.orEmpty())
+        applyAgentOrder(ui.agents, optimisticOrder.orEmpty()) { it.agentType.wire }
     }
 
     val gridState = rememberLazyGridState()
@@ -107,8 +107,10 @@ fun AgentsContent(onOpen: (AgentType) -> Unit, viewModel: AgentsViewModel = hilt
     val autoScrollJob = remember { AtomicReference<Job?>(null) }
     val latestOnReorder by rememberUpdatedState(viewModel::reorderAgents)
 
-    fun itemCenter(info: LazyGridItemInfo): Offset =
-        info.offset + Offset(info.size.width / 2f, info.size.height / 2f)
+    fun itemCenter(info: LazyGridItemInfo): Offset = Offset(
+        info.offset.x + info.size.width / 2f,
+        info.offset.y + info.size.height / 2f,
+    )
 
     // Grid variant of ServerListScreen's index math: the nearest other item's
     // CENTER becomes the drop target (works for 1 and 2 columns alike). The
@@ -146,7 +148,7 @@ fun AgentsContent(onOpen: (AgentType) -> Unit, viewModel: AgentsViewModel = hilt
                     center > bottom - autoScrollThresholdPx -> autoScrollStepPx
                     else -> break
                 }
-                val consumed = gridState.scrollBy(delta)
+                val consumed = gridState.dispatchRawDelta(delta)
                 if (consumed == 0f) break
                 // Keep the dragged card under the finger: scrolling shifts the
                 // item's layout offset by -consumed, so add it to the offset.

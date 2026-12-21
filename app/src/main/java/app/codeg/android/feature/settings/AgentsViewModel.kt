@@ -132,7 +132,7 @@ class AgentsViewModel @Inject constructor(
             // static `sortOrder` — ranked agents move to the front, the rest trail
             // in server order. Same order the new-session agent bar renders.
             val order = deviceAgentPrefs.orderNow(profile.id)
-            val agents = applyAgentOrder(c.acpListAgents().sortedBy { a -> a.sortOrder }, order)
+            val agents = applyAgentOrder(c.acpListAgents().sortedBy { a -> a.sortOrder }, order) { it.agentType.wire }
             _ui.update { st ->
                 st.copy(
                     loading = false,
@@ -225,14 +225,14 @@ class AgentsViewModel @Inject constructor(
      */
     fun reorderAgents(orderedWires: List<String>) {
         val profile = profileId ?: return
-        _ui.update { st -> st.copy(agents = applyAgentOrder(st.agents, orderedWires), order = orderedWires) }
+        _ui.update { st -> st.copy(agents = applyAgentOrder(st.agents, orderedWires) { it.agentType.wire }, order = orderedWires) }
         viewModelScope.launch {
             runCatching { deviceAgentPrefs.setOrder(profile, orderedWires) }
                 .onFailure { e ->
                     val stored = deviceAgentPrefs.orderNow(profile)
                     _ui.update { st ->
                         st.copy(
-                            agents = applyAgentOrder(st.agents, stored),
+                            agents = applyAgentOrder(st.agents, stored) { it.agentType.wire },
                             order = stored,
                             error = e.displayMessage(),
                         )
