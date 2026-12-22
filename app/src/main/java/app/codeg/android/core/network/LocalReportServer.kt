@@ -197,22 +197,25 @@ class LocalReportServer {
     private fun readLineLimited(input: BufferedInputStream, max: Int = 8192): String? {
         val buffer = ByteArrayOutputStream(80)
         var count = 0
+        // String(ByteArray, Charset), not BAOS.toString(Charset) — that
+        // overload needs API 33 and minSdk is 28.
+        fun decoded(): String = String(buffer.toByteArray(), Charsets.ISO_8859_1)
         while (count < max) {
             val byte = input.read()
             if (byte == -1) {
                 return if (count == 0) {
                     null
                 } else {
-                    buffer.toString(Charsets.ISO_8859_1).trimEnd('\r')
+                    decoded().trimEnd('\r')
                 }
             }
             if (byte == '\n'.code) {
-                return buffer.toString(Charsets.ISO_8859_1).trimEnd('\r')
+                return decoded().trimEnd('\r')
             }
             buffer.write(byte)
             count++
         }
-        return buffer.toString(Charsets.ISO_8859_1).trimEnd('\r')
+        return decoded().trimEnd('\r')
     }
 
     private fun writeResponse(output: java.io.OutputStream, status: Int, contentType: String, body: ByteArray) {
