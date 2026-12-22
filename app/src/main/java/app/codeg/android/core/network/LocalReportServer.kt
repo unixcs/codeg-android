@@ -45,6 +45,7 @@ class LocalReportServer {
     private var handlerScope: CoroutineScope? = null
     private var watchdogJob: kotlinx.coroutines.Job? = null
     private var token: String = ""
+    private var reportFileName: String? = null
     private var htmlProvider: (suspend () -> ByteArray?)? = null
     private var resourceProvider: (suspend (String) -> Pair<ByteArray, String>?)? = null
     private val lastAccessMs = AtomicLong(0L)
@@ -66,9 +67,11 @@ class LocalReportServer {
     suspend fun start(
         htmlProvider: suspend () -> ByteArray?,
         resourceProvider: suspend (String) -> Pair<ByteArray, String>?,
+        reportFileName: String? = null,
     ): String {
         stop()
         token = newToken()
+        this.reportFileName = reportFileName
         this.htmlProvider = htmlProvider
         this.resourceProvider = resourceProvider
         val socket = withContext(Dispatchers.IO) {
@@ -126,7 +129,7 @@ class LocalReportServer {
                 when {
                     request == null -> writeResponse(output, 400, "text/plain; charset=utf-8", "bad request".encodeToByteArray())
                     request.method != "GET" -> writeResponse(output, 405, "text/plain; charset=utf-8", "GET only".encodeToByteArray())
-                    else -> when (val route = parseReportRequest(request.path, token)) {
+                    else -> when (val route = parseReportRequest(request.path, token, reportFileName)) {
                         null -> writeResponse(output, 404, "text/plain; charset=utf-8", "not found".encodeToByteArray())
                         is ReportRoute.Html -> serveHtml(output)
                         is ReportRoute.Resource -> serveResource(output, route.resourcePath)
@@ -267,16 +270,20 @@ internal sealed class ReportRoute {
 /**
  * Route a request path (already stripped of scheme/host) against [token].
  * Shapes: `/<token>` and `/<token>/` → the report; `/<token>/<name>` → the
- * report (the browser resolves relative URLs against the report URL, so a
- * single trailing segment is the report or a same-name link); anything deeper
- * (`/<token>/images/x.png`) → a relative resource under the report's
- * directory. Returns null (404) for a token mismatch, traversal attempts
- * (`..`, encoded or raw), backslashes, or an over-long path. Per-segment
- * percent-decoding happens BEFORE validation, so `%2F..%2F` cannot smuggle a
- * separator past the check; a literal `+` in a name is NOT turned into a
- * space (path segments are not form-encoded).
+ * report when it matches the report's own file name (or when the name is
+ * unknown, [reportFileName] == null); anything else — sibling `styles.css`,
+ * deeper `images/x.png` — → a relative resource under the report's directory.
+ * Returns null (404) for a token mismatch, traversal attempts (`..`, encoded
+ * or raw), backslashes, or an over-long path. Per-segment percent-decoding
+ * happens BEFORE validation, so `%2F..%2F` cannot smuggle a separator past
+ * the check; a literal `+` in a name is NOT turned into a space (path
+ * segments are not form-encoded).
  */
-internal fun parseReportRequest(rawPath: String, token: String): ReportRoute? {
+internal fun parseReportRequest(
+    rawPath: String,
+    token: String,
+    reportFileName: String? = null,
+): ReportRoute? {
     if (token.isBlank()) return null
     val path = rawPath.substringBefore('?')
     val expectedPrefix = "/$token/"
@@ -291,8 +298,13 @@ internal fun parseReportRequest(rawPath: String, token: String): ReportRoute? {
     if (rawSegments.size > REPORT_MAX_SEGMENTS) return null
     return when (val segments = decodeAndValidateSegments(rawSegments)) {
         null -> null
-        // The report itself (browser default document, ./report.html, #anchors).
-        else -> if (segments.size == 1) ReportRoute.Html else ReportRoute.Resource(segments.joinToString("/"))
+        // The report itself (bare URL, ./<own name>, #anchors); a browser
+        // default document when the caller never told us the real name.
+        else -> if (segments.size == 1 && (reportFileName == null || segments[0] == reportFileName)) {
+            ReportRoute.Html
+        } else {
+            ReportRoute.Resource(segments.joinToString("/"))
+        }
     }
 }
 
@@ -376,10 +388,11 @@ object ReportServerHolder {
     suspend fun start(
         htmlProvider: suspend () -> ByteArray?,
         resourceProvider: suspend (String) -> Pair<ByteArray, String>?,
+        reportFileName: String? = null,
     ): String = startMutex.withLock {
         active?.stop()
         val server = LocalReportServer()
-        val url = server.start(htmlProvider, resourceProvider)
+        val url = server.start(htmlProvider, resourceProvider, reportFileName)
         active = server
         url
     }

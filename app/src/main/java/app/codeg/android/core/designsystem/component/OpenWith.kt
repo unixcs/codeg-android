@@ -221,6 +221,9 @@ suspend fun openWorkspaceHtmlInBrowser(
         val url = ReportServerHolder.start(
             htmlProvider = { runCatching { file.readBytes() }.getOrNull() },
             resourceProvider = { relative -> fetchReportResource(client, rootPath, reportDir, relative) },
+            // Sibling single-segment resources (styles.css) must not be
+            // mistaken for the report page — only the report's own name is.
+            reportFileName = fileName,
         )
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
