@@ -2,10 +2,14 @@ package app.codeg.android.core.designsystem.component
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import app.codeg.android.core.network.CodegClient
+import app.codeg.android.core.network.ReportServerHolder
+import app.codeg.android.core.network.joinReportResourcePath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
@@ -186,3 +190,103 @@ fun isOpenWithOpenableExt(name: String): Boolean {
     return isOpenWithMediaType(name) ||
         extension in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf")
 }
+
+/** fengx.81: true when the name is an HTML document the browser entry covers. */
+fun isHtmlDocument(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase() in setOf("html", "htm")
+
+/**
+ * fengx.81: open a workspace HTML report in an external browser (Via / Edge /
+ * Chrome / 系统). Main path: stream the report plus its relative resources
+ * through the loopback HTTP server ([ReportServerHolder]) and fire an
+ * ACTION_VIEW chooser on the http:// URL — every browser handles http, the
+ * user picks among ALL installed browsers, and relative image paths resolve
+ * because the whole report directory is reachable. Fallback: content://
+ * ACTION_VIEW with text/html (single file — relative images cannot resolve,
+ * but a browser still opens). Returns true when a target was launched.
+ */
+suspend fun openWorkspaceHtmlInBrowser(
+    context: Context,
+    client: CodegClient,
+    rootPath: String,
+    path: String,
+    fileName: String = path.substringAfterLast('/'),
+): Boolean {
+    val file = downloadWorkspaceToCache(context, client, rootPath, path, fileName, cacheDirName = "open_with")
+    val slash = path.lastIndexOf('/')
+    val reportDir = if (slash >= 0) path.substring(0, slash) else ""
+
+    // B2 (main): loopback http — all browsers, relative images included.
+    val httpLaunched = runCatching {
+        val url = ReportServerHolder.start(
+            htmlProvider = { runCatching { file.readBytes() }.getOrNull() },
+            resourceProvider = { relative -> fetchReportResource(client, rootPath, reportDir, relative) },
+        )
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(Intent.createChooser(intent, null))
+        true
+    }.getOrDefault(false)
+    if (httpLaunched) return true
+
+    // B1 (fallback): single-file content:// view.
+    return runCatching {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "text/html")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(Intent.createChooser(intent, null))
+        true
+    }.getOrDefault(false)
+}
+
+private class ReportResourceTooLarge : Exception()
+
+private const val REPORT_RESOURCE_MAX_BYTES = 20 * 1024 * 1024
+
+/**
+ * Loopback-server resource fetch: resolve the relative path under the
+ * report's workspace directory (validation inside [joinReportResourcePath] —
+ * `..` never reaches the RPC) and stream the bytes back. Size-capped so a
+ * runaway report can't balloon memory; any failure reads as 404 downstream.
+ */
+private suspend fun fetchReportResource(
+    client: CodegClient,
+    rootPath: String,
+    reportDir: String,
+    relative: String,
+): Pair<ByteArray, String>? {
+    val full = joinReportResourcePath(reportDir, relative) ?: return null
+    return try {
+        val buffer = ByteArrayOutputStream()
+        try {
+            client.downloadWorkspace(rootPath, full, isDir = false) { chunk ->
+                if (buffer.size() + chunk.size > REPORT_RESOURCE_MAX_BYTES) {
+                    throw ReportResourceTooLarge()
+                }
+                buffer.write(chunk)
+            }
+        } catch (_: ReportResourceTooLarge) {
+            return null
+        }
+        val bytes = buffer.toByteArray()
+        bytes to resolveReportResourceMime(relative)
+    } catch (cancellation: kotlinx.coroutines.CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * MIME for report resources served over the loopback http server. Differs
+ * from [resolveOpenWithMime] where a browser cares: scripts must come back as
+ * text/javascript (text/plain scripts are refused by the engine), css/json
+ * keep their real types. Everything else falls through to the shared table.
+ */
+internal fun resolveReportResourceMime(name: String): String =
+    when (name.substringAfterLast('.', "").lowercase()) {
+        "js", "mjs" -> "text/javascript"
+        "json" -> "application/json"
+        else -> resolveOpenWithMime(name)
+    }

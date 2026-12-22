@@ -101,6 +101,9 @@ data class AppSettings(
     /** 批v195: the doc preview's last-used share format — "text"/"file"; null
      *  = first use, the smart default applies (long doc → file). */
     val docShareMode: String? = null,
+    /** fengx.81: the HTML preview's remembered open mode — "browser"/"text"/
+     *  "file"; null = ask every time via the bottom sheet. */
+    val htmlOpenMode: String? = null,
     /** 批v208: tag of the last OTA update the app POSTED a notification for.
      *  Device-local by design (NOT in the SyncPref list) — knowing that phone A
      *  already saw fengx.66 says nothing about phone B. Startup check only
@@ -343,6 +346,7 @@ class AppSettingsStore @Inject constructor(
             keepAliveEnabled = prefs[KEEP_ALIVE_ENABLED] ?: true,
             shareAssistantMessages = prefs[SHARE_ASSISTANT_MESSAGES] ?: true,
             docShareMode = prefs[DOC_SHARE_MODE]?.takeIf { it in DOC_SHARE_MODES },
+            htmlOpenMode = prefs[HTML_OPEN_MODE]?.takeIf { it in HTML_OPEN_MODES },
             otaLastNotifiedTag = prefs[OTA_LAST_NOTIFIED_TAG] ?: "",
             taskSwipeMode = prefs[TASK_SWIPE_MODE]?.takeIf { it in TASK_SWIPE_MODES }
                 ?: AppSettings.DEFAULT_TASK_SWIPE_MODE,
@@ -798,6 +802,18 @@ class AppSettingsStore @Inject constructor(
         }
     }
 
+    /** fengx.81: persist the HTML preview's open mode ("browser"/"text"/"file");
+     *  null or a value outside the set clears back to ask-every-time. */
+    suspend fun setHtmlOpenMode(mode: String?) {
+        dataStore.edit {
+            if (mode != null && mode in HTML_OPEN_MODES) {
+                it[HTML_OPEN_MODE] = mode
+            } else {
+                it.remove(HTML_OPEN_MODE)
+            }
+        }
+    }
+
     /** 批v179: persist the 动态 RECENT window (whitelist-guarded, 0 = all). */
     suspend fun setActivityWindowHours(hours: Int) {
         dataStore.edit {
@@ -1017,6 +1033,7 @@ class AppSettingsStore @Inject constructor(
         val OTA_LAST_NOTIFIED_TAG = stringPreferencesKey("ota_last_notified_tag")
         val SHARE_ASSISTANT_MESSAGES = booleanPreferencesKey("share_assistant_messages")
         val DOC_SHARE_MODE = stringPreferencesKey("doc_share_mode")
+        val HTML_OPEN_MODE = stringPreferencesKey("html_open_mode")
         val TASK_SWIPE_MODE = stringPreferencesKey("task_swipe_mode")
         val TASK_BOARD_LAYOUT = stringPreferencesKey("task_board_layout")
         val TASK_BOARD_KANBAN_COLUMNS = intPreferencesKey("task_board_kanban_columns")
@@ -1062,6 +1079,7 @@ class AppSettingsStore @Inject constructor(
             SyncPref.S("float_ball_bindings", FLOAT_BALL_BINDINGS),
             SyncPref.S("inbox_new_idea_style", INBOX_NEW_IDEA_STYLE),
             SyncPref.S("doc_share_mode", DOC_SHARE_MODE),
+            SyncPref.S("html_open_mode", HTML_OPEN_MODE),
             SyncPref.S("task_swipe_mode", TASK_SWIPE_MODE),
             SyncPref.S("task_board_layout", TASK_BOARD_LAYOUT),
             SyncPref.S("add_to_project_sort", ADD_TO_PROJECT_SORT),
@@ -1155,6 +1173,13 @@ val FILE_SORT_MODES = setOf(FILE_SORT_MODE_NAME, FILE_SORT_MODE_SIZE, FILE_SORT_
 const val DOC_SHARE_MODE_TEXT = "text"
 const val DOC_SHARE_MODE_FILE = "file"
 val DOC_SHARE_MODES = setOf(DOC_SHARE_MODE_TEXT, DOC_SHARE_MODE_FILE)
+
+/** fengx.81: legal HTML-preview open modes — "browser" opens via the loopback
+ *  server / content fallback, "text"/"file" mirror the share paths. */
+const val HTML_OPEN_MODE_BROWSER = "browser"
+const val HTML_OPEN_MODE_TEXT = "text"
+const val HTML_OPEN_MODE_FILE = "file"
+val HTML_OPEN_MODES = setOf(HTML_OPEN_MODE_BROWSER, HTML_OPEN_MODE_TEXT, HTML_OPEN_MODE_FILE)
 
 /** 批v194: default direction when the flag pref is absent — size/time descend
  *  (the legacy "size" was biggest-first; "time" exists to surface the newest

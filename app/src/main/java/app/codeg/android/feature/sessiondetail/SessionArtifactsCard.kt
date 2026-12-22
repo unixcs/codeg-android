@@ -19,9 +19,12 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -30,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.codeg.android.core.designsystem.component.MiddleEllipsisText
+import app.codeg.android.core.designsystem.component.isHtmlDocument
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.R
 
@@ -76,6 +81,9 @@ fun SessionArtifactsCard(
     availableBodyHeight: Dp,
     onOpen: (SessionArtifact) -> Unit,
     onCopyPath: (SessionArtifact) -> Unit,
+    // fengx.81: html 产物行尾 ⋮ 菜单的「用浏览器打开」（App 内预览不支持缩放，
+    // 报告细节要放大时直接去 Via/Edge）。null 隐藏菜单。
+    onOpenInBrowser: ((SessionArtifact) -> Unit)? = null,
     // 带默认值的参数置尾（与 ToggleRow(enabled) 惯例一致）：v1.0.1-fengx.78
     // 会话产物卡默认展开（本地偏好，未设置 = 收起；评审建议置尾）。
     defaultExpanded: Boolean = false,
@@ -267,6 +275,42 @@ fun SessionArtifactsCard(
                                             tint = colors.textTertiary,
                                             modifier = Modifier.size(14.dp),
                                         )
+                                    }
+                                    // fengx.81: html 产物加 ⋮ 溢出菜单直达浏览器 —
+                                    // 行 tap 语义（应用内预览）不动，发现性靠图标。
+                                    if (onOpenInBrowser != null && isHtmlDocument(artifact.name)) {
+                                        var browserMenuOpen by remember { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(
+                                                onClick = { browserMenuOpen = true },
+                                                modifier = Modifier.size(48.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.MoreVert,
+                                                    contentDescription = stringResource(R.string.doc_preview_html_browser),
+                                                    tint = colors.textTertiary,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = browserMenuOpen,
+                                                onDismissRequest = { browserMenuOpen = false },
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            stringResource(R.string.doc_preview_html_browser),
+                                                            fontSize = 13.sp,
+                                                            color = colors.textPrimary,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        browserMenuOpen = false
+                                                        onOpenInBrowser(artifact)
+                                                    },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

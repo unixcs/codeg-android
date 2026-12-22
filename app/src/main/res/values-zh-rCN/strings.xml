@@ -1364,6 +1364,9 @@
     <string name="doc_preview_unsupported_title">此格式暂不支持内置预览。</string>
     <string name="doc_preview_open_with">用其他应用打开</string>
     <string name="doc_preview_open_failed">打开失败。</string>
+    <string name="doc_preview_html_sheet_title">打开方式</string>
+    <string name="doc_preview_html_browser">用浏览器打开</string>
+    <string name="doc_preview_html_remember">记住我的选择</string>
     <string name="doc_preview_pdf_loading">PDF 加载中…</string>
     <string name="doc_preview_pdf_page_limit">仅预览前 %1$d 页。</string>
     <string name="doc_preview_pdf_render_failed">此 PDF 无法渲染。</string>

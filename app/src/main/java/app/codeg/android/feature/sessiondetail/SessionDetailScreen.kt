@@ -223,6 +223,7 @@ fun SessionDetailScreen(
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     // 批v195: the doc preview's remembered share format ("text"/"file"/first-use null).
     val docShareMode by viewModel.docShareMode.collectAsStateWithLifecycle()
+    val htmlOpenMode by viewModel.htmlOpenMode.collectAsStateWithLifecycle()
     // v1.0.1-fengx.78: 产物卡默认展开（本地偏好，未设置 = 收起）。
     val artifactsDefaultExpanded by viewModel.sessionArtifactsExpandedDefault.collectAsStateWithLifecycle()
     val colors = CodegTheme.colors
@@ -725,6 +726,8 @@ fun SessionDetailScreen(
                             }
                         },
                         onCopyPath = { viewModel.copyArtifactPath(it.path) },
+                        // fengx.81: html 产物行尾 ⋮ 菜单直达浏览器。
+                        onOpenInBrowser = { viewModel.openDocPreviewInBrowser(it.path) },
                     )
                 }
                 // 批v160: the interactive cards live in a bounded, scrollable strip —
@@ -1076,6 +1079,10 @@ fun SessionDetailScreen(
             // sends the actual bytes (the text preview content is garbage for PDF/DOC).
             onOpenExternally = { viewModel.openDocPreviewExternally(preview.path) },
             onShareFile = { viewModel.shareDocPreviewFile(preview.path) },
+            // fengx.81: HTML 的打开方式弹卡（浏览器/文本/文件 + 记住选择）。
+            htmlOpenMode = htmlOpenMode,
+            onHtmlOpenModePicked = viewModel::setHtmlOpenMode,
+            onOpenInBrowser = { viewModel.openDocPreviewInBrowser(preview.path) },
         )
     }
     if (showFullscreenEditor) FullscreenTextEditorDialog(

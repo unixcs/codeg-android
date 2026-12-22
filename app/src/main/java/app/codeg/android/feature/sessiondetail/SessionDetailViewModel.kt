@@ -26,6 +26,7 @@ import app.codeg.android.core.designsystem.component.downloadWorkspaceToCache
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
 import app.codeg.android.core.designsystem.component.isOpenWithOpenableExt
 import app.codeg.android.core.designsystem.component.openWithWorkspaceFile
+import app.codeg.android.core.designsystem.component.openWorkspaceHtmlInBrowser
 import app.codeg.android.core.designsystem.component.resolveWorkspaceOpenTarget
 import app.codeg.android.core.datastore.SelectorPrefs
 import app.codeg.android.core.datastore.SelectorPrefsStore
@@ -219,6 +220,12 @@ class SessionDetailViewModel @Inject constructor(
         .map { it.docShareMode }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** fengx.81: the HTML preview's remembered open mode ("browser"/"text"/
+     *  "file"; null = ask via the 打开方式 sheet every time). */
+    val htmlOpenMode: StateFlow<String?> = appSettingsStore.settings
+        .map { it.htmlOpenMode }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** 批v196: the agent-options model list can be the official-style rows
      *  (1, default) or the denser opt-in two-column grid. */
     val agentOptionsModelColumns: StateFlow<Int> = appSettingsStore.settings
@@ -243,6 +250,11 @@ class SessionDetailViewModel @Inject constructor(
 
     fun setDocShareMode(mode: String) {
         viewModelScope.launch { appSettingsStore.setDocShareMode(mode) }
+    }
+
+    /** fengx.81: persist the HTML preview's open mode; null = ask every time. */
+    fun setHtmlOpenMode(mode: String?) {
+        viewModelScope.launch { appSettingsStore.setHtmlOpenMode(mode) }
     }
 
     fun setAgentOptionsModelColumns(columns: Int) {
@@ -4630,6 +4642,44 @@ class SessionDetailViewModel @Inject constructor(
         }
         docActionJob?.let { if (it.isActive) return }
         docActionJob = openExternally(activeClient, root, path, path.substringAfterLast('/'))
+    }
+
+    /**
+     * fengx.81: the preview dialog's 用浏览器打开 — streams the report (and its
+     * relative resources) through the loopback http server and fires an
+     * ACTION_VIEW chooser; every browser qualifies. Shares [docActionJob] with
+     * the other dialog actions because it runs a full workspace download —
+     * a second tap while one is in flight is silently ignored, same contract
+     * as [shareDocPreviewFile]/[openDocPreviewExternally].
+     */
+    fun openDocPreviewInBrowser(path: String?) {
+        val activeClient = client ?: return
+        val root = folder?.path ?: _ui.value.folderPath
+        if (path.isNullOrBlank() || root.isNullOrBlank()) {
+            showNotice(appContext.getString(R.string.session_info_unavailable))
+            return
+        }
+        docActionJob?.let { if (it.isActive) return }
+        val target = resolveWorkspaceOpenTarget(root, path)
+        if (target == null) {
+            showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
+            return
+        }
+        val name = path.substringAfterLast('/')
+        docActionJob = viewModelScope.launch {
+            val launched = runCatching {
+                openWorkspaceHtmlInBrowser(
+                    context = appContext,
+                    client = activeClient,
+                    rootPath = target.rootPath,
+                    path = target.relativePath,
+                    fileName = name,
+                )
+            }.getOrDefault(false)
+            if (!launched) {
+                showNotice(appContext.getString(R.string.doc_preview_open_failed))
+            }
+        }
     }
 
     private fun openExternally(activeClient: CodegClient, root: String, path: String, name: String): Job {

@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,21 +23,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Subject
 import androidx.compose.material.icons.rounded.Toc
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -52,7 +62,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +79,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.codeg.android.R
+import app.codeg.android.core.datastore.HTML_OPEN_MODE_BROWSER
+import app.codeg.android.core.datastore.HTML_OPEN_MODE_FILE
+import app.codeg.android.core.datastore.HTML_OPEN_MODE_TEXT
 import app.codeg.android.core.designsystem.markdown.OutlineAwareMarkdownBody
 import app.codeg.android.core.designsystem.markdown.TappableMarkdownText
 import app.codeg.android.core.designsystem.markdown.openUrlExternally
@@ -121,6 +136,13 @@ fun DocPreviewDialog(
      *  replaces the text/file picker for PDF/OTHER, whose content string is
      *  meaningless bytes. Null hides the header share for those kinds. */
     onShareFile: (() -> Unit)? = null,
+    /** fengx.81: remembered HTML open mode ("browser"/"text"/"file"; null =
+     *  ask via the bottom sheet every time). */
+    htmlOpenMode: String? = null,
+    onHtmlOpenModePicked: (String?) -> Unit = {},
+    /** fengx.81: the 打开方式 sheet's 用浏览器打开 for HTML previews. Null
+     *  keeps the plain share button (callers without a workspace, etc.). */
+    onOpenInBrowser: (() -> Unit)? = null,
 ) {
     val colors = CodegTheme.colors
     val context = LocalContext.current
@@ -189,7 +211,8 @@ fun DocPreviewDialog(
                         }
                         // 批v201: binary kinds share the REAL file (text share of
                         // raw bytes is garbage); renderable kinds keep the
-                        // 文本/文件 format picker.
+                        // 文本/文件 format picker. fengx.81: HTML swaps the share
+                        // menu for the 打开方式 sheet (browser/text/file + remember).
                         if (state.kind == DocPreviewKind.PDF || state.kind == DocPreviewKind.OTHER) {
                             if (onShareFile != null) {
                                 IconButton(onClick = onShareFile) {
@@ -200,6 +223,14 @@ fun DocPreviewDialog(
                                     )
                                 }
                             }
+                        } else if (state.kind == DocPreviewKind.HTML && onOpenInBrowser != null) {
+                            HtmlOpenButton(
+                                fileName = state.title,
+                                content = state.content,
+                                savedMode = htmlOpenMode,
+                                onModePicked = onHtmlOpenModePicked,
+                                onOpenInBrowser = onOpenInBrowser,
+                            )
                         } else {
                             DocShareButton(
                                 fileName = state.title,
@@ -393,9 +424,145 @@ private fun ShareModeMenuItem(label: String, checked: Boolean, onClick: () -> Un
 }
 
 /**
+ * fengx.81: the HTML preview's open/share entry. Tap: a remembered mode
+ * executes directly; otherwise the 打开方式 bottom sheet asks. Long-press
+ * always opens the sheet, so a remembered choice can be changed or reset to
+ * ask-every-time (uncheck 记住我的选择). Picking an option persists the mode
+ * when the checkbox is checked and clears it when not.
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun HtmlOpenButton(
+    fileName: String,
+    content: String,
+    savedMode: String?,
+    onModePicked: (String?) -> Unit,
+    onOpenInBrowser: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = CodegTheme.colors
+    val scope = rememberCoroutineScope()
+    var sheetOpen by remember { mutableStateOf(false) }
+    val shareFailedMsg = stringResource(R.string.doc_preview_share_failed)
+    val shareTooLongMsg = stringResource(R.string.doc_preview_share_text_too_long)
+
+    fun execute(mode: String, keepChoice: Boolean) {
+        onModePicked(if (keepChoice) mode else null)
+        when (mode) {
+            HTML_OPEN_MODE_BROWSER -> onOpenInBrowser()
+            HTML_OPEN_MODE_TEXT -> scope.launch {
+                val outcome = shareDocument(context, fileName, content, asFile = false)
+                showShareOutcome(context, outcome, shareFailedMsg, shareTooLongMsg)
+            }
+            HTML_OPEN_MODE_FILE -> scope.launch {
+                val outcome = shareDocument(context, fileName, content, asFile = true)
+                showShareOutcome(context, outcome, shareFailedMsg, shareTooLongMsg)
+            }
+        }
+    }
+
+    Box {
+        Icon(
+            Icons.Rounded.Share,
+            contentDescription = stringResource(R.string.doc_preview_share),
+            tint = colors.textSecondary,
+            modifier = Modifier
+                .clip(CircleShape)
+                .size(48.dp)
+                .combinedClickable(
+                    onClickLabel = stringResource(R.string.doc_preview_html_sheet_title),
+                    onLongClickLabel = stringResource(R.string.doc_preview_html_sheet_title),
+                    onClick = {
+                        val mode = savedMode
+                        if (mode == null) sheetOpen = true else execute(mode, keepChoice = true)
+                    },
+                    onLongClick = { sheetOpen = true },
+                )
+                .padding(12.dp),
+        )
+        if (sheetOpen) {
+            var keepChoice by remember { mutableStateOf(savedMode != null) }
+            ModalBottomSheet(onDismissRequest = { sheetOpen = false }) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
+                        .padding(bottom = 24.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.doc_preview_html_sheet_title),
+                        fontSize = 13.sp,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
+                    )
+                    HtmlOpenOption(Icons.Rounded.Public, stringResource(R.string.doc_preview_html_browser)) {
+                        sheetOpen = false
+                        execute(HTML_OPEN_MODE_BROWSER, keepChoice)
+                    }
+                    HtmlOpenOption(Icons.Rounded.Subject, stringResource(R.string.doc_preview_share_as_text)) {
+                        sheetOpen = false
+                        execute(HTML_OPEN_MODE_TEXT, keepChoice)
+                    }
+                    HtmlOpenOption(Icons.AutoMirrored.Rounded.InsertDriveFile, stringResource(R.string.doc_preview_share_as_file)) {
+                        sheetOpen = false
+                        execute(HTML_OPEN_MODE_FILE, keepChoice)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { keepChoice = !keepChoice }
+                            .padding(horizontal = 8.dp),
+                    ) {
+                        Checkbox(checked = keepChoice, onCheckedChange = { keepChoice = it })
+                        Text(
+                            stringResource(R.string.doc_preview_html_remember),
+                            fontSize = 13.sp,
+                            color = colors.textSecondary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HtmlOpenOption(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = CodegTheme.colors.textSecondary,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            label,
+            fontSize = 15.sp,
+            color = CodegTheme.colors.textPrimary,
+            modifier = Modifier.padding(start = 14.dp),
+        )
+    }
+}
+
+/**
  * HTML in the same locked-down WebView FolderFilesView uses (defaults copied, see
- * class kdoc), with one deliberate addition: http(s) navigations open in the
- * browser instead of being swallowed — a report that links out still works.
+ * class kdoc), with two deliberate additions:
+ * - http(s) navigations open in the browser instead of being swallowed — a
+ *   report that links out still works.
+ * - fengx.81: pinch zoom always available — the WebView's built-in zoom
+ *   controls are enabled (no ± overlay) and [relaxViewportForZoom] rewrites
+ *   the report's own `user-scalable=no` / `maximum-scale` restrictions, which
+ *   AI-written reports ship often. No androidx.webkit needed: the viewport is
+ *   the only mechanism that can disable zoom, and we own the HTML string.
  */
 @Composable
 private fun DocHtmlPreview(html: String) {
@@ -408,6 +575,9 @@ private fun DocHtmlPreview(html: String) {
                 settings.allowContentAccess = false
                 settings.blockNetworkLoads = true
                 settings.mediaPlaybackRequiresUserGesture = true
+                settings.setSupportZoom(true)
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
                 webViewClient = object : android.webkit.WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: android.webkit.WebView,
@@ -421,12 +591,27 @@ private fun DocHtmlPreview(html: String) {
                     }
                 }
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                loadDataWithBaseURL(null, relaxViewportForZoom(html), "text/html", "utf-8", null)
             }
         },
         modifier = Modifier.fillMaxSize(),
     )
 }
+
+/**
+ * fengx.81: rewrite the report's viewport restrictions so pinch zoom is
+ * always available. Only these two attributes are touched — the rest of the
+ * viewport (initial-scale, width) is preserved, and reports without a
+ * viewport meta pass through unchanged.
+ */
+private fun relaxViewportForZoom(html: String): String =
+    html.replace(
+        Regex("""user-scalable\s*=\s*["']?no["']?""", RegexOption.IGNORE_CASE),
+        "user-scalable=yes",
+    ).replace(
+        Regex("""maximum-scale\s*=\s*["']?[\d.]+["']?""", RegexOption.IGNORE_CASE),
+        "maximum-scale=10",
+    )
 
 /**
  * 批v201 (Bug B): in-app PDF preview on the PLATFORM renderer

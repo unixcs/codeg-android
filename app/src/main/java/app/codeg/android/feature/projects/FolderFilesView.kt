@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Toc
@@ -73,6 +74,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import app.codeg.android.core.designsystem.component.openWithWorkspaceFile
+import app.codeg.android.core.designsystem.component.openWorkspaceHtmlInBrowser
+import app.codeg.android.core.designsystem.component.isHtmlDocument
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -732,6 +735,29 @@ internal fun FileActionSheet(
                                 },
                                 onFailure = { failure -> error = failure.message ?: failure.javaClass.simpleName },
                             )
+                        }
+                    }
+                }
+                // fengx.81: html 文件的「用浏览器打开」直连 — 回环 http 托管报告
+                // 及其相对资源后弹浏览器选择器（Via/Edge/系统浏览器都在卡里）。
+                if (isHtmlDocument(target.name)) {
+                    ActionRow(Icons.Rounded.Public, stringResource(R.string.doc_preview_html_browser)) {
+                        if (shareBusy) return@ActionRow
+                        val pair = relForReadPair
+                        if (pair == null) {
+                            error = outsideWorkspaceMsg
+                        } else {
+                            shareBusy = true
+                            error = null
+                            scope.launch {
+                                val launched = runCatching {
+                                    openWorkspaceHtmlInBrowser(context, client, pair.first, pair.second, target.name)
+                                }.getOrDefault(false)
+                                shareBusy = false
+                                if (!launched) {
+                                    error = context.getString(R.string.doc_preview_open_failed)
+                                }
+                            }
                         }
                     }
                 }
