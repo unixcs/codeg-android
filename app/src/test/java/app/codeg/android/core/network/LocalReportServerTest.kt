@@ -22,12 +22,32 @@ class LocalReportServerTest {
     fun `root and bare token paths route to the report`() {
         assertEquals(ReportRoute.Html, parseReportRequest("/$token", token))
         assertEquals(ReportRoute.Html, parseReportRequest("/$token/", token))
-        assertEquals(ReportRoute.Html, parseReportRequest("/$token/report.html", token))
+    }
+
+    @Test
+    fun `single segment is the report only when it matches the report file name`() {
+        assertEquals(
+            ReportRoute.Html,
+            parseReportRequest("/$token/95-Wiki.html", token, "95-Wiki.html"),
+        )
+        // sibling styles.css must be a resource — never the report page
+        assertEquals(
+            ReportRoute.Resource("styles.css"),
+            parseReportRequest("/$token/styles.css", token, "95-Wiki.html"),
+        )
+        assertEquals(
+            ReportRoute.Resource("styles.css"),
+            parseReportRequest("/$token/styles.css", token),
+        )
     }
 
     @Test
     fun `query strings are stripped before routing`() {
-        assertEquals(ReportRoute.Html, parseReportRequest("/$token/report.html?x=1&y=2", token))
+        assertEquals(ReportRoute.Html, parseReportRequest("/$token?x=1&y=2", token))
+        assertEquals(
+            ReportRoute.Html,
+            parseReportRequest("/$token/report.html?x=1&y=2", token, "report.html"),
+        )
     }
 
     @Test

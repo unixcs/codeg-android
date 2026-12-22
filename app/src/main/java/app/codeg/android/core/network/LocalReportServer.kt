@@ -270,9 +270,9 @@ internal sealed class ReportRoute {
 /**
  * Route a request path (already stripped of scheme/host) against [token].
  * Shapes: `/<token>` and `/<token>/` → the report; `/<token>/<name>` → the
- * report when it matches the report's own file name (or when the name is
- * unknown, [reportFileName] == null); anything else — sibling `styles.css`,
- * deeper `images/x.png` — → a relative resource under the report's directory.
+ * report only when `<name>` matches the report's own file name
+ * ([reportFileName]); anything else — sibling `styles.css`, deeper
+ * `images/x.png` — → a relative resource under the report's directory.
  * Returns null (404) for a token mismatch, traversal attempts (`..`, encoded
  * or raw), backslashes, or an over-long path. Per-segment percent-decoding
  * happens BEFORE validation, so `%2F..%2F` cannot smuggle a separator past
@@ -298,9 +298,10 @@ internal fun parseReportRequest(
     if (rawSegments.size > REPORT_MAX_SEGMENTS) return null
     return when (val segments = decodeAndValidateSegments(rawSegments)) {
         null -> null
-        // The report itself (bare URL, ./<own name>, #anchors); a browser
-        // default document when the caller never told us the real name.
-        else -> if (segments.size == 1 && (reportFileName == null || segments[0] == reportFileName)) {
+        // The report itself (bare URL, ./<own name>, #anchors). A named
+        // single segment that isn't the report's own file is a sibling
+        // resource (styles.css, a linked page) — serve it as one.
+        else -> if (segments.size == 1 && segments[0] == reportFileName) {
             ReportRoute.Html
         } else {
             ReportRoute.Resource(segments.joinToString("/"))
