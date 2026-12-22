@@ -178,6 +178,15 @@ val cleanGeneratedThirdPartyLicenseReport by tasks.registering(Delete::class) {
 
 tasks.named("generateLicenseReport") {
     dependsOn(cleanGeneratedThirdPartyLicenseReport)
+    // The task's declared inputs (LICENSE/NOTICE/supplemental files) do not
+    // include the dependency graph it actually renders, so a Gradle build
+    // -cache hit can return a report rendered against an older graph. Verify
+    // then compares that stale snapshot against the checked-in bundle and
+    // fails as "stale" even though sync ran clean (sync restored the SAME
+    // cache entry and saw no diff — both sides wrong together). Never cache:
+    // the clean task above wipes the outputs dir, so every run regenerates
+    // from the real resolution.
+    outputs.cacheIf { false }
     doFirst {
         // The plugin silently renders an empty report for an unknown configuration
         // name, and syncThirdPartyLicenseReport would then overwrite the checked-in
