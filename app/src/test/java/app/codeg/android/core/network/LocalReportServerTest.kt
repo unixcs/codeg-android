@@ -171,7 +171,10 @@ class LocalReportServerTest {
             assertEquals(200, cssConn.responseCode)
             assertEquals("text/css; charset=utf-8", cssConn.contentType)
 
-            val foreignToken = url.replace(token, "0".repeat(24))
+            // the url carries the SERVER's random token — swap that one out,
+            // not the test constant, or nothing changes and it stays 200
+            val realToken = url.trimEnd('/').substringAfterLast('/')
+            val foreignToken = url.replace(realToken, "0".repeat(24))
             assertEquals(404, (URL(foreignToken).openConnection() as HttpURLConnection).responseCode)
 
             val traversalUrl = url + "../top.png"
