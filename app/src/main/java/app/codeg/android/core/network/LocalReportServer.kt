@@ -277,6 +277,7 @@ internal sealed class ReportRoute {
  * space (path segments are not form-encoded).
  */
 internal fun parseReportRequest(rawPath: String, token: String): ReportRoute? {
+    if (token.isBlank()) return null
     val path = rawPath.substringBefore('?')
     val expectedPrefix = "/$token/"
     val stripped = when {
@@ -354,7 +355,7 @@ private fun decodePathSegment(segment: String): String? {
 internal fun joinReportResourcePath(reportDir: String, relative: String): String? {
     if (relative.isBlank() || relative.length > REPORT_PATH_MAX_LENGTH) return null
     val segments = relative.split('/')
-    if (segments.any { it.isEmpty() || it == "." || it == ".." || it.contains('\\') }) return null
+    if (segments.any { it.isBlank() || it == "." || it == ".." || it.contains('\\') }) return null
     return if (reportDir.isEmpty()) segments.joinToString("/") else "$reportDir/${segments.joinToString("/")}"
 }
 

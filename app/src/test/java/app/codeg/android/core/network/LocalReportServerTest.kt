@@ -133,7 +133,7 @@ class LocalReportServerTest {
             assertEquals(200, htmlConn.responseCode)
             assertEquals("text/html; charset=utf-8", htmlConn.contentType)
             assertEquals(
-                "报告",
+                html.toString(Charsets.UTF_8),
                 htmlConn.inputStream.readBytes().toString(Charsets.UTF_8),
             )
 
