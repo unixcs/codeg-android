@@ -58,6 +58,22 @@ class SessionArtifactsTest {
         assertTrue(SessionArtifacts.derive(turns, workingDir = null).isEmpty())
     }
 
+    // fengx.82: Windows 服务器（feng-1）— 盘符绝对路径不能被再拼一层 workingDir，
+    // 名字按 `\` 也切。
+
+    @Test
+    fun `windows drive-absolute artifact is not re-prefixed`() {
+        val turns = listOf(
+            turn(listOf(use("1", "write_file", """{"file_path":"D:\\mnt\\Projects\\929\\ROUTE.md","content":"x"}"""))),
+            turn(listOf(result("1"))),
+        )
+        val arts = SessionArtifacts.derive(turns, workingDir = "D:\\mnt\\Projects\\929")
+        assertEquals(1, arts.size)
+        assertEquals("D:\\mnt\\Projects\\929\\ROUTE.md", arts[0].path)
+        assertEquals("ROUTE.md", arts[0].name)
+        assertEquals("929", arts[0].dirTail)
+    }
+
     @Test
     fun `apply_patch body yields one entry per file with multi count`() {
         val patch = """

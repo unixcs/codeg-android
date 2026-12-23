@@ -25,6 +25,7 @@ import app.codeg.android.core.datastore.SessionRef
 import app.codeg.android.core.designsystem.component.downloadWorkspaceToCache
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
 import app.codeg.android.core.designsystem.component.isOpenWithOpenableExt
+import app.codeg.android.core.designsystem.component.lastPathSegment
 import app.codeg.android.core.designsystem.component.openWithWorkspaceFile
 import app.codeg.android.core.designsystem.component.openWorkspaceHtmlInBrowser
 import app.codeg.android.core.designsystem.component.resolveWorkspaceOpenTarget
@@ -4557,7 +4558,7 @@ class SessionDetailViewModel @Inject constructor(
             showNotice(appContext.getString(R.string.session_info_unavailable))
             return
         }
-        val name = path.substringAfterLast('/')
+        val name = lastPathSegment(path)
         if (!isOpenWithMediaType(name) && !isOpenWithOpenableExt(name)) {
             openPathPreview(path)
             return
@@ -4589,7 +4590,7 @@ class SessionDetailViewModel @Inject constructor(
             showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
             return
         }
-        val name = path.substringAfterLast('/')
+        val name = lastPathSegment(path)
         docActionJob = viewModelScope.launch {
             val outcome = runCatching {
                 val preview = _ui.value.docPreview
@@ -4641,7 +4642,7 @@ class SessionDetailViewModel @Inject constructor(
             return
         }
         docActionJob?.let { if (it.isActive) return }
-        docActionJob = openExternally(activeClient, root, path, path.substringAfterLast('/'))
+        docActionJob = openExternally(activeClient, root, path, lastPathSegment(path))
     }
 
     /**
@@ -4665,7 +4666,7 @@ class SessionDetailViewModel @Inject constructor(
             showNotice(appContext.getString(R.string.doc_preview_outside_workspace, path))
             return
         }
-        val name = path.substringAfterLast('/')
+        val name = lastPathSegment(path)
         docActionJob = viewModelScope.launch {
             val launched = runCatching {
                 openWorkspaceHtmlInBrowser(

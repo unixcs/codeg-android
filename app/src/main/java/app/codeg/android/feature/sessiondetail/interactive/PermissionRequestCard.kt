@@ -472,9 +472,13 @@ private fun PermissionFullscreenDialog(
                 // Full body — no 300dp cap here. Raw-JSON shapes show the whole
                 // payload directly: the peek/expand toggle only exists on the
                 // compact card, where it saves strip space.
+                // fengx.82 (主人 2026-12-23 反馈): fill=false — 内容短时（pi 提问的
+                // 正文往往只有一句）列体收缩到内容高，选项紧随正文，不再把一句话
+                // 撑满整屏、中间留大片空白；内容长时仍占满剩余空间、选项钉在底部。
+                // AskBottomSheet 的 fill=false 同款范式。
                 Column(
                     Modifier
-                        .weight(1f)
+                        .weight(1f, fill = false)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp),

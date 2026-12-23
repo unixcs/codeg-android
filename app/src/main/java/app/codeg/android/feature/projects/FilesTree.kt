@@ -80,6 +80,8 @@ import app.codeg.android.core.datastore.TreeExpandStore
 import app.codeg.android.core.designsystem.component.EmptyState
 import app.codeg.android.core.designsystem.component.InlineError
 import app.codeg.android.core.designsystem.component.LoadingView
+import app.codeg.android.core.designsystem.component.lastPathSegment
+import app.codeg.android.core.designsystem.component.unifiedPath
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.model.DirectoryItem
 import app.codeg.android.core.network.CodegClient
@@ -373,28 +375,36 @@ class FilesTreeViewModel @Inject constructor(
     /** Load children for saved-expanded dirs whose ancestors are visible, so a
      *  restored deep expansion actually shows content. */
     private suspend fun materializeExpanded() {
-        val targets = expanded.value.filter { it != root }.sortedBy { it.count { c -> c == '/' } }
+        // fengx.82: Windows 服务器路径按 `\` 分隔 — 链回溯统一走 `/` 视图。
+        val rootNorm = unifiedPath(root)
+        val targets = expanded.value.filter { it != root }.sortedBy { unifiedPath(it).count { c -> c == '/' } }
         for (target in targets) {
             // The row renders only when every dir between root and target is
             // expanded — skip targets whose chain isn't (don't auto-expand beyond
             // what the user saved).
             val chain = mutableListOf<String>()
             var ok = true
-            var cur = target
-            while (cur.length > root.length && cur != "/") {
+            var cur = unifiedPath(target)
+            while (cur.length > rootNorm.length && cur != "/") {
                 // 审查F7: "/a".substringBeforeLast('/') is "" — map it back to "/"
                 // or a "/"-rooted tree can never materialize its saved expansions.
                 cur = cur.substringBeforeLast('/').ifEmpty { "/" }
-                if (cur.length < root.length) {
+                if (cur.length < rootNorm.length) {
                     ok = false
                     break
                 }
-                if (cur != root && cur !in expanded.value) {
+                // fengx.82: 比较走归一视图，但 chain 存服务器原生拼写 — children/
+                // expanded 的 key 都是原生 `\` 路径，存归一串永远查不到缓存。
+                if (cur == rootNorm) {
+                    chain.add(root)
+                    break
+                }
+                val raw = expanded.value.firstOrNull { unifiedPath(it) == cur }
+                if (raw == null) {
                     ok = false
                     break
                 }
-                chain.add(cur)
-                if (cur == root) break
+                chain.add(raw)
             }
             if (!ok) continue
             for (dir in chain.reversed()) {
@@ -484,9 +494,15 @@ class FilesTreeViewModel @Inject constructor(
     }
 
     /** 批v180-D: refetch the listings of [paths] already in the session cache
-     *  (post-action freshness); uncached dirs refetch lazily on expand. */
+     *  (post-action freshness); uncached dirs refetch lazily on expand.
+     *  fengx.82: 缓存 key 是服务器原生拼写（Windows `\` 路径）— 按归一视图匹配
+     *  后用原生 key fetch，否则归一化传入串永远不命中、刷新静默 no-op。 */
     fun refreshDirs(paths: Collection<String>) {
-        for (path in paths) if (path in children) load(path)
+        for (path in paths) {
+            val norm = unifiedPath(path)
+            val raw = children.keys.firstOrNull { unifiedPath(it) == norm } ?: continue
+            load(raw)
+        }
     }
 
     /**
@@ -505,7 +521,13 @@ class FilesTreeViewModel @Inject constructor(
             // selected descendant of an already-deleted ancestor is GONE, not
             // failed (counting it failed would report "1 deleted, 12 failed"
             // for a clean sweep).
-            if (swept.any { prefix -> path.startsWith(if (prefix.endsWith("/")) prefix else "$prefix/") }) {
+            // fengx.82: 前缀与路径统一走 `/` 视图 — Windows `\` 路径的前缀剪枝。
+            val pathNorm = unifiedPath(path)
+            if (swept.any { prefix ->
+                    val p = unifiedPath(prefix)
+                    pathNorm.startsWith(if (p.endsWith("/")) p else "$p/")
+                }
+            ) {
                 deleted++
                 continue
             }
@@ -518,7 +540,14 @@ class FilesTreeViewModel @Inject constructor(
                 client.deleteFileTreeEntry(writeRoot, rel)
                 deleted++
                 swept.add(path)
-                parents.add(path.substringBeforeLast('/').ifEmpty { "/" })
+                // fengx.82: parents 存原生拼写的父目录（children 的 key 是原生路径），
+                // 按 path 自身的分隔符族切，归一串永远查不到缓存。
+                val rawParent = when {
+                    path.contains('/') -> path.substringBeforeLast('/').ifEmpty { "/" }
+                    path.contains('\\') -> path.substringBeforeLast('\\').ifEmpty { "/" }
+                    else -> "/"
+                }
+                parents.add(rawParent)
                 expanded.value = expanded.value - path
                 // 审查F12: the deleted dir's own cached listing must not survive —
                 // a same-named recreate would briefly show ghost content.
@@ -601,7 +630,7 @@ class FilesTreeViewModel @Inject constructor(
             }
         }
 
-        push(root, root.substringAfterLast('/').ifEmpty { root }, isDir = true, depth = 0)
+        push(root, unifiedPath(root).substringAfterLast('/').ifEmpty { root }, isDir = true, depth = 0)
         if (root in exp) walk(root, 1)
         val visible = filterByQuery(nodes, query.value)
         _ui.update {
@@ -947,7 +976,8 @@ fun FilesTreeView(
             },
             onDone = {
                 actionTarget = null
-                viewModel.refreshDirs(listOf(target.path.substringBeforeLast('/').ifEmpty { "/" }))
+                // fengx.82: Windows `\` 路径也切父目录，否则刷新算出 "/" 列表不刷新。
+                viewModel.refreshDirs(listOf(unifiedPath(target.path).substringBeforeLast('/').ifEmpty { "/" }))
             },
         )
     }
@@ -996,7 +1026,7 @@ fun FilesTreeView(
             title = { Text(stringResource(R.string.files_tree_batch_delete_title, state.selected.size)) },
             text = {
                 Column {
-                    state.selected.map { it.substringAfterLast('/') }.sorted().take(3).forEach { name ->
+                    state.selected.map { lastPathSegment(it) }.sorted().take(3).forEach { name ->
                         Text("· " + name, fontSize = 13.sp)
                     }
                     if (state.selected.size > 3) {

@@ -143,35 +143,67 @@ fun resolveOpenWithMime(name: String): String {
  * nested path, producing a 404). Files outside the workspace re-root at their
  * immediate parent and send only the basename. Relative artifact paths resolve
  * against the workspace root; traversal is rejected.
+ *
+ * fengx.82: the same contract now survives a Windows server (feng-1). Listings
+ * and artifacts arrive with `\` separators and a `D:` drive prefix, so every
+ * comparison runs on the unified `/` view and the relative path sent on the
+ * wire is always `/`-separated — the server's traversal check splits on `/`,
+ * and Rust accepts either separator when joining on Windows. The workspace
+ * root itself keeps the server's own spelling (it produced that path).
+ * Drive-absolute paths outside the workspace re-root at their parent, the
+ * same way POSIX absolutes do.
  */
 internal data class WorkspaceOpenTarget(
     val rootPath: String,
     val relativePath: String,
 )
 
+/** Unified-separator view: Windows servers return `\` paths — compare and split on `/`. */
+internal fun unifiedPath(path: String): String = path.replace('\\', '/')
+
+/** Last path segment honoring both `/` and `\` (a Windows absolute path has no `/`,
+ *  so a bare substringAfterLast('/') returns the whole path). */
+internal fun lastPathSegment(path: String): String =
+    path.substringAfterLast('/').substringAfterLast('\\')
+
 internal fun resolveWorkspaceOpenTarget(rootPath: String, path: String): WorkspaceOpenTarget? {
-    val root = rootPath.trim().let { if (it.length > 1) it.trimEnd('/') else it }
+    val root = rootPath.trim().let { if (it.length > 1) it.trimEnd('/', '\\') else it }
     val candidate = path.trim()
     if (root.isEmpty() || candidate.isEmpty()) return null
 
-    val name = candidate.substringAfterLast('/')
+    val norm = unifiedPath(candidate)
+    val rootNorm = unifiedPath(root)
+    val name = norm.substringAfterLast('/')
     if (name.isBlank() || name == "." || name == "..") return null
 
-    if (root.length > 1 && candidate.startsWith("$root/")) {
-        val relative = candidate.removePrefix("$root/")
+    if (rootNorm.length > 1 &&
+        // 盘符单字符根（`D:`）不参与前缀匹配 — 它会放行整个盘的任何文件。
+        !(rootNorm.length == 2 && rootNorm[1] == ':') &&
+        norm.startsWith("$rootNorm/")
+    ) {
+        val relative = norm.removePrefix("$rootNorm/")
         return if (isSafeRelativePath(relative)) WorkspaceOpenTarget(root, relative) else null
     }
-    if (candidate.startsWith("/")) {
-        val parent = candidate.substringBeforeLast('/').ifEmpty { "/" }
+    if (norm.startsWith("/")) {
+        val parent = norm.substringBeforeLast('/').ifEmpty { "/" }
         return WorkspaceOpenTarget(parent, name)
     }
+    // Windows drive-absolute (D:\…) outside the workspace: re-root at the
+    // file's parent, mirroring the POSIX branch (`D:/file.md` roots at `D:/`).
+    // Requires a separator after the colon so a POSIX name like `a:b.md`
+    // cannot masquerade as a drive path.
+    if (norm.length >= 3 && norm[1] == ':' && norm[2] == '/') {
+        val parent = norm.substringBeforeLast('/')
+        return WorkspaceOpenTarget(if (parent.length == 2) "$parent/" else parent, name)
+    }
 
-    val relative = candidate.removePrefix("./")
+    val relative = norm.removePrefix("./")
     return if (isSafeRelativePath(relative)) WorkspaceOpenTarget(root, relative) else null
 }
 
 private fun isSafeRelativePath(path: String): Boolean =
-    path.isNotBlank() && !path.startsWith("/") && path.split('/').none { it == ".." }
+    path.isNotBlank() && !path.startsWith("/") &&
+        path.split('/').none { it == "." || it == ".." || (it.length >= 2 && it[1] == ':') }
 
 fun isOpenWithMediaType(name: String): Boolean {
     val extension = name.substringAfterLast('.', "").lowercase()

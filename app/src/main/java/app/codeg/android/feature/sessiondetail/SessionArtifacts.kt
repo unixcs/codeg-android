@@ -3,6 +3,8 @@ package app.codeg.android.feature.sessiondetail
 import app.codeg.android.core.model.ContentBlock
 import app.codeg.android.core.model.MessageTurn
 import app.codeg.android.core.model.TurnRole
+import app.codeg.android.core.designsystem.component.lastPathSegment
+import app.codeg.android.core.designsystem.component.unifiedPath
 import app.codeg.android.feature.sessiondetail.rendering.ToolDerive
 import kotlinx.serialization.json.JsonObject
 
@@ -136,8 +138,12 @@ object SessionArtifacts {
 
     private fun toArtifact(path: String, op: ArtifactOp, label: String, lastSeen: Int) = SessionArtifact(
         path = path,
-        name = path.substringAfterLast('/'),
-        dirTail = if (path.contains('/')) path.substringBeforeLast('/').substringAfterLast('/') else "",
+        // fengx.82: Windows 路径按 `\` 也切 — 否则 chip 上显示整串路径、dirTail 恒空。
+        name = lastPathSegment(path),
+        dirTail = run {
+            val norm = unifiedPath(path)
+            if (norm.contains('/')) norm.substringBeforeLast('/').substringAfterLast('/') else ""
+        },
         ext = path.substringAfterLast('.', "").lowercase(),
         toolLabel = label,
         op = op,
@@ -387,7 +393,15 @@ object SessionArtifacts {
     }
 
     private fun resolve(path: String, workingDir: String?): String {
-        if (path.startsWith("/")) return path
+        // fengx.82: Windows 服务器（feng-1）的产物/工作目录是 `D:\…` 盘符绝对路径 —
+        // 不能当相对路径再拼 workingDir（会拼出 `D:\…/D:\…` 的伪相对串，服务器仍报
+        // "Path must be relative"），识别后原样返回。分隔符必须跟在冒号后，POSIX
+        // 文件名里的冒号（`x:y.md`，Linux 合法）不会误判。
+        if (path.startsWith("/") ||
+            (path.length >= 3 && path[0].isLetter() && path[1] == ':' && (path[2] == '/' || path[2] == '\\'))
+        ) {
+            return path
+        }
         val wd = workingDir?.trim()?.trimEnd('/') ?: return path
         if (wd.isEmpty()) return path
         return "$wd/${path.removePrefix("./")}"

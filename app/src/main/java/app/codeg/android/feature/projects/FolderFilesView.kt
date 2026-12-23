@@ -77,6 +77,8 @@ import app.codeg.android.core.designsystem.component.openWithWorkspaceFile
 import app.codeg.android.core.designsystem.component.openWorkspaceHtmlInBrowser
 import app.codeg.android.core.designsystem.component.isHtmlDocument
 import app.codeg.android.core.designsystem.component.isOpenWithMediaType
+import app.codeg.android.core.designsystem.component.lastPathSegment
+import app.codeg.android.core.designsystem.component.unifiedPath
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -318,17 +320,22 @@ fun FolderFilesView(
                 fileSortMode,
                 fileSortDesc,
             ).filter { filter.isBlank() || it.name.contains(filter, ignoreCase = true) }
-            val dirName = dir.substringAfterLast('/')
+            // fengx.82: Windows 服务器 dir 是 `\` 路径 — 归一后取名/判父/判界，
+            // 否则子目录恒报「不在工作区」横幅、没有 `..` 行回不去上层。
+            val dirNorm = unifiedPath(dir)
+            val rootNorm = unifiedPath(rootPath)
+            val dirName = dirNorm.substringAfterLast('/')
             // Parent of the current dir ("/" has none) — lets the stack climb ABOVE
             // the workspace root toward /mnt, mirroring DirectoryBrowserSheet's "..".
             val parentPath = when {
-                dir == "/" || !dir.contains('/') -> ""
-                dir.substringBeforeLast('/').isEmpty() -> "/"
-                else -> dir.substringBeforeLast('/')
+                dirNorm == "/" || !dirNorm.contains('/') -> ""
+                dirNorm.substringBeforeLast('/').isEmpty() -> "/"
+                else -> dirNorm.substringBeforeLast('/')
             }
             // Trailing-slash exact: a sibling like /mnt/Projects/foobar must not pass
             // a startsWith("/mnt/Projects/foo") probe (批v176 R2).
-            val outsideRoot = rootPath.isNotEmpty() && !(dir == rootPath || dir.startsWith("$rootPath/"))
+            val outsideRoot = rootNorm.isNotEmpty() &&
+                !(dirNorm == rootNorm || dirNorm.startsWith("$rootNorm/"))
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -402,7 +409,10 @@ fun FolderFilesView(
                                 // the root the previous entry is a CHILD of the current
                                 // dir, so popping here would navigate DOWN — keep
                                 // appending the computed parent instead.
-                                stack = if (stack.size > 1 && stack[stack.size - 2] == parentPath) {
+                                // fengx.82: stack 里是服务器原生 `\` 路径，parentPath
+                                // 是归一 `/` 视图 — 比较前也归一，否则 Windows 上永远
+                                // 不等，回退从 pop 变 append、stack 重复增长。
+                                stack = if (stack.size > 1 && unifiedPath(stack[stack.size - 2]) == parentPath) {
                                     stack.dropLast(1)
                                 } else {
                                     stack + parentPath
@@ -1075,7 +1085,7 @@ private fun FilePreview(
     // browsing outside the workspace previews instead of dead-ending.
     val rel = relPathOrNull(rootPath, absPath)
     val rootedPair = rel?.let { rootPath to it } ?: outsideRootRead(rootPath, absPath)
-    val isMediaFile = remember(absPath) { isOpenWithMediaType(absPath.substringAfterLast('/')) }
+    val isMediaFile = remember(absPath) { isOpenWithMediaType(lastPathSegment(absPath)) }
     val previewContext = androidx.compose.ui.platform.LocalContext.current
     val outsideMsg = stringResource(R.string.files_outside_workspace)
     var result by remember(absPath) { mutableStateOf<Result<String>?>(null) }
@@ -1115,7 +1125,7 @@ private fun FilePreview(
                         client = client,
                         rootPath = pair.first,
                         path = pair.second,
-                        fileName = absPath.substringAfterLast('/'),
+                        fileName = lastPathSegment(absPath),
                     )
                     null
                 }.getOrElse { it.message ?: previewContext.getString(app.codeg.android.R.string.files_read_failed) }
@@ -1183,7 +1193,7 @@ private fun FilePreview(
                     (kind == PreviewKind.TEXT || kind == PreviewKind.MARKDOWN || kind == PreviewKind.HTML)
                 ) {
                     DocShareButton(
-                        fileName = absPath.substringAfterLast('/').ifEmpty { "document.txt" },
+                        fileName = lastPathSegment(absPath).ifEmpty { "document.txt" },
                         content = previewContent,
                         savedMode = shareMode,
                         onModePicked = { shareMode = it },
@@ -1248,7 +1258,7 @@ private fun FilePreview(
                                                 client = client,
                                                 rootPath = readPair.first,
                                                 path = readPair.second,
-                                                fileName = absPath.substringAfterLast('/'),
+                                                fileName = lastPathSegment(absPath),
                                             )
                                         }
                                     }
@@ -1281,7 +1291,7 @@ private fun FilePreview(
                             // rootedPair is non-null on this branch (a null pair always
                             // produced the failure above); the guard satisfies the compiler.
                             kind == PreviewKind.IMAGE && rootedPair != null -> ImagePreview(client, rootedPair.first, rootedPair.second)
-                            kind == PreviewKind.HTML -> HtmlPreview(absPath.substringAfterLast('/'), content)
+                            kind == PreviewKind.HTML -> HtmlPreview(lastPathSegment(absPath), content)
                             else -> FileContent(content)
                         }
                     }
@@ -1709,10 +1719,17 @@ internal suspend fun createEntryWithContent(
  * paths with `""` meaning the root — the directory browser hands out absolute paths.
  * Returns `null` when the picked path is outside this workspace.
  */
+// fengx.82: Windows 服务器（feng-1）返回 `\` 分隔路径 — 比较统一走 `/` 视图，
+// 命中后回传的相对路径也统一用 `/`（服务器的穿越校验按 `/` 切分）。
 internal fun relPathOrNull(rootPath: String, absPath: String): String? = when {
     absPath == rootPath -> ""
     absPath.startsWith("$rootPath/") -> absPath.removePrefix("$rootPath/")
-    else -> null
+    else -> {
+        val rootNorm = unifiedPath(rootPath)
+        val absNorm = unifiedPath(absPath)
+        val prefix = "$rootNorm/"
+        if (rootNorm.length > 1 && absNorm.startsWith(prefix)) absNorm.removePrefix(prefix) else null
+    }
 }
 
 /**
@@ -1723,14 +1740,22 @@ internal fun relPathOrNull(rootPath: String, absPath: String): String? = when {
  * (the normal rooted call applies) or has no sane absolute parent — callers
  * keep the existing outside-workspace error for that. Bulk-write ops (create /
  * upload / move / delete) stay root-anchored by design.
+ *
+ * fengx.82: Windows 服务器路径（`D:\…`、`\` 分隔）也在收 — 全部归一到 `/` 视图
+ * 后切父/名，绝对判定放宽为 POSIX `/` 前缀或盘符 `X:` 前缀；`D:/file.md` 这种
+ * 盘根文件的父目录补成 `D:/`。回传的相对路径统一 `/` 分隔。
  */
 private fun outsideRootRead(rootPath: String, absPath: String): Pair<String, String>? {
-    if (absPath == rootPath || absPath.startsWith("$rootPath/")) return null
-    val parent = absPath.substringBeforeLast('/')
-    val name = absPath.substringAfterLast('/')
+    val rootNorm = unifiedPath(rootPath)
+    val absNorm = unifiedPath(absPath)
+    if (absPath == rootPath || absNorm.startsWith("$rootNorm/")) return null
+    val rawParent = absNorm.substringBeforeLast('/')
+    val name = absNorm.substringAfterLast('/')
+    val parent = if (rawParent.length == 2 && rawParent[1] == ':') "$rawParent/" else rawParent
     // 审查批v178: dot segments are rejected server-side anyway — keep them
     // from riding a re-rooted call at all (markdown links can carry them).
-    return if (parent.startsWith("/") && name.isNotBlank() && name != "." && name != "..") {
+    val absolute = parent.startsWith("/") || (parent.length >= 2 && parent[1] == ':')
+    return if (absolute && name.isNotBlank() && name != "." && name != "..") {
         parent to name
     } else {
         null

@@ -47,6 +47,7 @@ import app.codeg.android.core.designsystem.component.PickerOption
 import app.codeg.android.core.designsystem.component.PickerField
 import app.codeg.android.core.designsystem.component.PrimaryButton
 import app.codeg.android.core.designsystem.component.sheetContentScrollLock
+import app.codeg.android.core.designsystem.component.unifiedPath
 import app.codeg.android.core.designsystem.theme.CodegTheme
 import app.codeg.android.core.network.CodegClient
 import app.codeg.android.core.network.displayMessage
@@ -575,11 +576,18 @@ fun QuickSaveSheet(
 
 /** FolderFilesView 同款换算（批v172 D7 复制版，浏览器选点 → root 相对目录）。
  *  服务端对绝对路径会静默 re-root，浏览器给的是绝对路径，必须先落到工作区
- *  坐标；根本身映射为空串，出界返回 null。 */
+ *  坐标；根本身映射为空串，出界返回 null。
+ *  fengx.82: Windows 服务器路径按 `\` 分隔 — 归一到 `/` 视图后比较，
+ *  回传的相对路径统一 `/`（FolderFilesView 同款）。 */
 private fun relPathOrNull(rootPath: String, absPath: String): String? = when {
     absPath == rootPath -> ""
     absPath.startsWith("$rootPath/") -> absPath.removePrefix("$rootPath/").trim('/')
-    else -> null
+    else -> {
+        val rootNorm = unifiedPath(rootPath)
+        val absNorm = unifiedPath(absPath)
+        val prefix = "$rootNorm/"
+        if (rootNorm.length > 1 && absNorm.startsWith(prefix)) absNorm.removePrefix(prefix).trim('/') else null
+    }
 }
 
 /** 批v175 审查: Compose text fields choke far below the server's 50 MB limit —
